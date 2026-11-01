@@ -1,3 +1,10 @@
+# Install packages:
+#   FastAPI: pip3 install fastapi
+#   Jinja2Templates: 
+#
+# Run server: uvicorn main:app --reload
+
+
 from fastapi import FastAPI, Request
 from fastapi.templating import Jinja2Templates
 
@@ -9,12 +16,17 @@ async def root(request: Request):
     return templates.TemplateResponse(request, "index.html", { "title": "Haul Link",
                                                               "message": "Welcome to the Haul Link API!"})
 
+@app.get("/home/shipper")
+async def root(request: Request):
+    return templates.TemplateResponse(request, "index.html", {"title": "Haul Link",
+                                                              "message": "Welcome to the Haul Link API!",
+                                                              "isShipper": True})
 
 
 @app.get("/loads")
 async def get_loads(request: Request):
     return templates.TemplateResponse(request, "loads.html", { "title": "Haul Link - Loads",
-                                                               "message": "Here are the available loads."})
+                                                               "message": "Here are the available load"})
 
 
 @app.post("/loads")
@@ -23,7 +35,7 @@ async def create_load(request: Request):
     # Get load data from form submission
     form_data = await request.form()
     load_name = form_data.get("load_name")
-    load_weight = form_data.get("load_weight")
+    load_weight = form_data.get("load_weight") 
     load_description = form_data.get("load_description")
     load_pickup_location = form_data.get("load_pickup_location")
     load_delivery_location = form_data.get("load_delivery_location")
