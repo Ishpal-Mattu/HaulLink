@@ -1,0 +1,25 @@
+"""Password hashing with Argon2id via pwdlib (pip install "pwdlib[argon2]").
+
+Only the hash is ever stored. Never log, return, or put passwords/hashes in JWTs.
+"""
+from pwdlib import PasswordHash
+
+from app.domains.errors import ValidationError
+
+MIN_LEN, MAX_LEN = 8, 128
+_hasher = PasswordHash.recommended()
+# Hash of a throwaway value, used to keep login timing similar when the email is unknown.
+_DUMMY_HASH = _hasher.hash("not-a-real-password")
+
+
+def hash_password(password: str) -> str:
+    if not MIN_LEN <= len(password) <= MAX_LEN:
+        raise ValidationError(f"Password must be {MIN_LEN}-{MAX_LEN} characters.")
+    return _hasher.hash(password)
+
+
+def verify_password(password: str, password_hash: str | None) -> bool:
+    if password_hash is None:
+        _hasher.verify(password, _DUMMY_HASH)
+        return False
+    return _hasher.verify(password, password_hash)
