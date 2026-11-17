@@ -8,8 +8,8 @@ from app.domains.errors import ValidationError
 
 MIN_LEN, MAX_LEN = 8, 128
 _hasher = PasswordHash.recommended()
-# Hash of a throwaway value, used to keep login timing similar when the email is unknown.
-_DUMMY_HASH = _hasher.hash("not-a-real-password")
+_DUMMY_HASH = _hasher.hash("not-a-real-password")   # keeps login timing similar for unknown emails 
+                                                             # (recommended by pwdlib docs https://fastapi.tiangolo.com/tutorial/security/oauth2-jwt/#hash-and-verify-the-passwords)
 
 
 def hash_password(password: str) -> str:

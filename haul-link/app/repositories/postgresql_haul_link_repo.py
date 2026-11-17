@@ -251,7 +251,7 @@ class PostgresqlHaulLinkRepo(HaulLinkRepository):
                     update(LoadModel)
                     .where(LoadModel.id == load_id, LoadModel.status == LoadStatus.OPEN.value)
                     .values(status=LoadStatus.ON_HOLD.value, claimed_by_carrier_id=carrier_id))
-                
+                session.flush()
             return True
         except SQLAlchemyError as e:
             # Log the error for debugging purposes

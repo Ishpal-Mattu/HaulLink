@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
@@ -144,5 +145,5 @@ class HaulLinkRepository(ClaimRepository, LoadRepository, CarrierRepository, Shi
     """Abstract base class for the Haul Link repository."""
 
     @abstractmethod
-    def transaction(self):
+    def transaction(self) -> AbstractContextManager[None]:
         """Context manager: one database transaction per use case."""
