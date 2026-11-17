@@ -1,108 +1,120 @@
 from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from typing import Optional
+
+from app.domains.enums import Role
+from app.domains.money import Money
 from app.domains.models import Load, Shipper, Carrier, Payment, Claim
+
+
+@dataclass(frozen=True)
+class Credentials:
+    """What the login flow needs. Kept out of the domain entities on purpose."""
+    user_id: str
+    role: Role
+    password_hash: str = field(repr=False)
+
 
 class ClaimRepository(ABC):
     @abstractmethod
-    def get_claim(self, claim_id: str):
-        pass
+    def get_claim(self, claim_id: str, for_update: bool = False) -> Optional[Claim]: ...
 
     @abstractmethod
-    def save_claim(self, claim: Claim):
-        pass
+    def save_claim(self, claim: Claim): ...
 
     @abstractmethod
-    def update_claim(self, claim_id: str, claim: Claim):
-        pass
+    def update_claim(self, claim_id: str, claim: Claim): ...
 
     @abstractmethod
-    def delete_claim(self, claim_id: str):
-        pass
+    def delete_claim(self, claim_id: str): ...
+
 
 class LoadRepository(ABC):
     @abstractmethod
-    def get_load(self, load_id: str):
-        pass
+    def get_load(self, load_id: str, for_update: bool = False) -> Optional[Load]: ...
 
     @abstractmethod
-    def save_load(self, load: Load):
-        pass
+    def save_load(self, load: Load): ...
 
     @abstractmethod
-    def update_load(self, load_id: str, load: Load):
-        pass
+    def update_load(self, load_id: str, load: Load): ...
 
     @abstractmethod
-    def delete_load(self, load_id: str):
-        pass
+    def delete_load(self, load_id: str): ...
+
+    @abstractmethod
+    def claim_if_open(self, load_id: str, carrier_id: str) -> bool:
+        """Atomic race guard: UPDATE ... WHERE status='open'. True only for the winner."""
+
 
 class CarrierRepository(ABC):
     @abstractmethod
-    def get_carrier(self, carrier_id: str):
-        pass
+    def get_carrier(self, carrier_id: str, for_update: bool = False) -> Optional[Carrier]: ...
 
     @abstractmethod
-    def save_carrier(self, carrier: Carrier):
-        pass
+    def save_carrier(self, carrier: Carrier, password_hash: str): ...
 
     @abstractmethod
-    def update_carrier(self, carrier_id: str, carrier: Carrier):
-        pass
+    def update_carrier(self, carrier_id: str, carrier: Carrier): ...
 
     @abstractmethod
-    def delete_carrier(self, carrier_id: str):
-        pass
+    def delete_carrier(self, carrier_id: str): ...
+
+    @abstractmethod
+    def credit_carrier_balance(self, carrier_id: str, amount: Money) -> None:
+        """Atomic `balance = balance + amount` (no read-modify-write)."""
+
 
 class ShipperRepository(ABC):
     @abstractmethod
-    def get_shipper(self, shipper_id: str):
-        pass
+    def get_shipper(self, shipper_id: str, for_update: bool = False) -> Optional[Shipper]: ...
 
     @abstractmethod
-    def save_shipper(self, shipper: Shipper):
-        pass
+    def save_shipper(self, shipper: Shipper, password_hash: str): ...
 
     @abstractmethod
-    def update_shipper(self, shipper_id: str, shipper: Shipper):
-        pass
+    def update_shipper(self, shipper_id: str, shipper: Shipper): ...
 
     @abstractmethod
-    def delete_shipper(self, shipper_id: str):
-        pass
+    def delete_shipper(self, shipper_id: str): ...
+
+
+class CredentialsRepository(ABC):
+    @abstractmethod
+    def get_credentials_by_email(self, email: str) -> Optional[Credentials]: ...
+
 
 class IdempotencyKeyRepository(ABC):
     @abstractmethod
-    def get_idempotency_key(self, key: str):
-        pass
+    def get_idempotency_key(self, key: str, carrier_id: str,
+                            with_for_update: bool = False) -> Optional[tuple[str, dict]]:
+        """Returns (request_hash, {"status": int, "body": dict}) or None."""
 
     @abstractmethod
-    def save_idempotency_key(self, key: str, request_hash, status, body):
-        pass
+    def save_idempotency_key(self, key: str, carrier_id: str, request_hash: str,
+                             status: int, body: dict) -> bool:
+        """Insert-if-absent. Returns False if the (key, carrier) already existed."""
 
 
-# Will implement in Phase 2
+# Will implement in Phase 3
 class PaymentRepository(ABC):
     @abstractmethod
-    def get_payment(self, payment_id: str):
-        pass
+    def get_payment(self, payment_id: str): ...
 
     @abstractmethod
-    def save_payment(self, payment: Payment):
-        pass
+    def save_payment(self, payment: Payment): ...
 
     @abstractmethod
-    def update_payment(self, payment_id: str, payment: Payment):
-        pass
+    def update_payment(self, payment_id: str, payment: Payment): ...
 
     @abstractmethod
-    def delete_payment(self, payment_id: str):
-        pass
+    def delete_payment(self, payment_id: str): ...
 
-class HaulLinkRepository(ClaimRepository, LoadRepository, CarrierRepository, ShipperRepository, IdempotencyKeyRepository, PaymentRepository, ABC):
+
+class HaulLinkRepository(ClaimRepository, LoadRepository, CarrierRepository, ShipperRepository,
+                         CredentialsRepository, IdempotencyKeyRepository, PaymentRepository, ABC):
     """Abstract base class for the Haul Link repository."""
-    def _transaction(self):
-        """Context manager for database transactions."""
-        raise NotImplementedError("Subclasses must implement this method.")
-    
-    def _get_session(self):
-        """Context manager for database sessions."""
-        raise NotImplementedError("Subclasses must implement this method.")
+
+    @abstractmethod
+    def transaction(self):
+        """Context manager: one database transaction per use case."""

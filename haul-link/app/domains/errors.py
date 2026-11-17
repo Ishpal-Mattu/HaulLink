@@ -1,8 +1,4 @@
-"""Domain errors. The API layer maps each `code` to an HTTP status.
-
-Messages are deliberately generic: they never include stack traces,
-SQL, or other callers' private data.
-"""
+"""Domain errors. The API layer maps each `code` to an HTTP status."""
 
 
 class DomainError(Exception):
@@ -50,3 +46,10 @@ class IdempotencyConflict(DomainError):
 
 class PaymentFailed(DomainError):
     code = "PAYMENT_FAILED"            # -> 502/402, triggers compensation
+
+
+class InvalidCredentials(DomainError):
+    code = "INVALID_CREDENTIALS"       # -> 401 (same message for bad email or bad password)
+
+    def __init__(self):
+        super().__init__("Invalid email or password.")

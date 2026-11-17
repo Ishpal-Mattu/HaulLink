@@ -14,28 +14,30 @@ class EquipmentType(str, Enum):
     STEP_DECK = "step_deck"
     BOX_TRUCK = "box_truck"
 
+
 class LoadStatus(str, Enum):
     OPEN = "open"
     ON_HOLD = "on_hold"
     CLAIMED = "claimed"
     PICKED_UP = "picked_up"
     DELIVERED = "delivered"
-    CANCELED = "canceled"  # canceled by shipper, (not claimed by pickup window)
+    CANCELED = "canceled"          # canceled by shipper
 
 
 class ClaimStatus(str, Enum):
-    CLAIMED = "claimed"   # active claim, awaiting delivery
-    COMPLETED = "completed"  # claim completed, (delivered)
-    CANCELLED = "cancelled" # claim cancelled, (not delivered nor picked up or cancelled by carrier)
-    PAYMENT_FAILED = "payment_failed" # load claimed, but failed to hold funds for payout (shipper's card declined, etc)
+    CLAIMED = "claimed"            # active claim, awaiting delivery
+    COMPLETED = "completed"        # delivered and paid out
+    CANCELED = "canceled"          # canceled by the carrier (or never picked up)
+    PAYMENT_FAILED = "payment_failed"  # could not hold funds (card declined, etc.)
 
 
 class PaymentStatus(str, Enum):
     PENDING = "pending"
-    AUTHORIZED = "authorized"   # funds held (Stripe requires_capture)
-    CAPTURED = "captured"       # funds taken, payout owed
+    AUTHORIZED = "authorized"      # funds held (Stripe requires_capture)
+    CAPTURED = "captured"          # funds taken, payout owed
     REFUNDED = "refunded"
     FAILED = "failed"
+
 
 class Currency(str, Enum):
     CAD = "CAD"

@@ -1,11 +1,14 @@
-"""Core domain entities. Pure Python: no FastAPI, SQL, or Stripe imports."""
+"""Core domain entities. Pure Python: no FastAPI, SQL, or Stripe imports.
+
+Credentials (password hashes) are intentionally NOT part of these entities;
+see app/repositories/haul_link_repo.py (Credentials) and app/security/passwords.py.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
-
 
 from app.domains.enums import ClaimStatus, EquipmentType, LoadStatus, PaymentStatus
 from app.domains.errors import InvalidStateTransition, NotOwner, ValidationError
@@ -15,10 +18,18 @@ from app.domains.money import Money, Revenue, split_commission, DEFAULT_COMMISSI
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
+
 @dataclass
 class TimeWindow:
     start: datetime
     end: datetime
+
+    def __post_init__(self):
+        if self.start.tzinfo is None or self.end.tzinfo is None:
+            raise ValidationError("Time window must include a timezone.")
+        if self.end <= self.start:
+            raise ValidationError("Time window must end after it starts.")
+
 
 @dataclass
 class Contact:
@@ -34,6 +45,7 @@ class Location:
     postal_code: str
     country: str
     contact: Contact
+
 
 @dataclass
 class Shipper:
@@ -85,13 +97,13 @@ class Load:
 
     def split(self, commission_bps: int = DEFAULT_COMMISSION_BPS) -> Revenue:
         return split_commission(self.price, commission_bps)
-        
+
     def is_shipper(self, shipper_id: str) -> bool:
         return self.shipper_id == shipper_id
 
     def mark_claimed(self, carrier_id: str) -> None:
         """In-memory rule. The database enforces the real race guard
-        (UPDATE ... WHERE status='open') in the repository."""
+        (UPDATE ... WHERE status='open') in the repository: claim_if_open()."""
         if not self.is_open:
             raise InvalidStateTransition("Only open loads can be claimed.")
         self.status = LoadStatus.CLAIMED
@@ -129,17 +141,8 @@ class Claim:
     claimed_at: datetime = field(default_factory=utcnow)
     completed_at: Optional[datetime] = None
 
-    # def is_participant(self, user_id: str) -> bool:
-    #     """Only the owning carrier or the load's shipper may act on a claim."""
-    #     if user_id not in (self.carrier_id, self.shipper_id):
-    #         return False
-        
-    #     return True
-
     def is_carrier(self, carrier_id: str) -> bool:
-        if self.carrier_id != carrier_id:
-            return False
-        return True
+        return self.carrier_id == carrier_id
 
     def complete(self) -> None:
         if self.status != ClaimStatus.CLAIMED:
@@ -154,8 +157,8 @@ class Claim:
 
     def cancel_claim(self) -> None:
         if self.status != ClaimStatus.CLAIMED:
-            raise InvalidStateTransition("Only an active claim can be cancelled.")
-        self.status = ClaimStatus.CANCELLED
+            raise InvalidStateTransition("Only an active claim can be canceled.")
+        self.status = ClaimStatus.CANCELED
 
 
 @dataclass
