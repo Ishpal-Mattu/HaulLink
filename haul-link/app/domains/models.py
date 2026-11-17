@@ -1,7 +1,6 @@
 """Core domain entities. Pure Python: no FastAPI, SQL, or Stripe imports.
 
-Credentials (password hashes) are intentionally NOT part of these entities;
-see app/repositories/haul_link_repo.py (Credentials) and app/security/passwords.py.
+Credentials (password hashes) are intentionally NOT part of these entities.
 """
 from __future__ import annotations
 
@@ -102,8 +101,8 @@ class Load:
         return self.shipper_id == shipper_id
 
     def mark_claimed(self, carrier_id: str) -> None:
-        """In-memory rule. The database enforces the real race guard
-        (UPDATE ... WHERE status='open') in the repository: claim_if_open()."""
+        """In-memory rule. The database enforces the real race guard in the
+        repository: hold_if_open() / transition_load_status()."""
         if not self.is_open:
             raise InvalidStateTransition("Only open loads can be claimed.")
         self.status = LoadStatus.CLAIMED
@@ -118,8 +117,8 @@ class Load:
 
     def reopen(self) -> None:
         """Compensation when payment authorization fails."""
-        if self.status != LoadStatus.CLAIMED:
-            raise InvalidStateTransition("Only claimed loads can be reopened.")
+        if self.status not in (LoadStatus.CLAIMED, LoadStatus.ON_HOLD):
+            raise InvalidStateTransition("Only held or claimed loads can be reopened.")
         self.status = LoadStatus.OPEN
         self.claimed_by_carrier_id = None
 
@@ -129,6 +128,19 @@ class Load:
         if self.claimed_by_carrier_id != user_id and self.shipper_id != user_id:
             raise NotOwner()
         self.status = LoadStatus.DELIVERED
+
+    def cancel(self, user_id: str) -> None:
+        """Open loads: shipper only. Claimed loads: shipper or the claiming carrier.
+        Loads on hold, picked up, or finished cannot be canceled."""
+        if self.status == LoadStatus.OPEN:
+            if self.shipper_id != user_id:
+                raise NotOwner()
+        elif self.status == LoadStatus.CLAIMED:
+            if user_id not in (self.shipper_id, self.claimed_by_carrier_id):
+                raise NotOwner()
+        else:
+            raise InvalidStateTransition("Only open or claimed loads can be canceled.")
+        self.status = LoadStatus.CANCELED
 
 
 @dataclass
@@ -167,7 +179,7 @@ class Payment:
     claim_id: str
     amount: Money
     status: PaymentStatus = PaymentStatus.PENDING
-    gateway_reference: Optional[str] = None   # e.g. Stripe PaymentIntent id
+    gateway_reference: Optional[str] = None
     created_at: datetime = field(default_factory=utcnow)
 
     _ALLOWED = {

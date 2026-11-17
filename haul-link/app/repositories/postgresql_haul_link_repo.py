@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Generator, Optional
 
 from sqlalchemy import delete, select, update
@@ -15,6 +16,10 @@ from app.domains.enums import ClaimStatus, EquipmentType, LoadStatus, PaymentSta
 from app.domains.models import Carrier, Claim, Contact, Load, Location, Payment, Shipper, TimeWindow
 from app.domains.money import Money, Revenue
 from app.repositories.haul_link_repo import Credentials, HaulLinkRepository
+
+from sqlalchemy.exc import SQLAlchemyError
+
+LIVE_CLAIM_STATUSES = (ClaimStatus.CLAIMED.value, ClaimStatus.COMPLETED.value)
 
 
 class DomainConv:
@@ -86,7 +91,6 @@ class DomainConv:
 
 
 def _load_values(load: Load) -> dict:
-    """Column values for a Load (shared by insert and update)."""
     return dict(
         shipper_id=load.shipper_id,
         title=load.title,
@@ -111,7 +115,7 @@ def _load_values(load: Load) -> dict:
         pickup_window_end=load.pickup_window.end,
         delivery_window_start=load.delivery_window.start,
         delivery_window_end=load.delivery_window.end,
-        price=load.price.amount,            # Decimal dollars
+        price=load.price.amount,
         currency=load.price.currency,
         status=load.status.value,
         claimed_by_carrier_id=load.claimed_by_carrier_id,
@@ -135,10 +139,11 @@ def _claim_values(claim: Claim) -> dict:
 
 
 class PostgresqlHaulLinkRepo(HaulLinkRepository):
-    """PostgreSQL implementation of the Haul Link repository.
+    """PostgreSQL implementation.
 
-    Service layer usage: wrap each use case in `with repo.transaction():` so every
-    call below shares one session/transaction (and row locks are actually held).
+    Thread-local session: use it from synchronous request handlers (FastAPI `def` routes run
+    in a thread pool, one thread per request). Do NOT call it from `async def` routes.
+    Wrap each use case in `with repo.transaction():` so row locks are actually held.
     """
 
     def __init__(self, session_factory: sessionmaker, lock_rows: bool = True):
@@ -166,7 +171,6 @@ class PostgresqlHaulLinkRepo(HaulLinkRepository):
 
     @contextmanager
     def _get_session(self) -> Generator[Session, None, None]:
-        """Current transaction session, or a short-lived read-only one."""
         current = getattr(self._local, "session", None)
         if current is not None:
             yield current
@@ -205,6 +209,20 @@ class PostgresqlHaulLinkRepo(HaulLinkRepository):
         with self.transaction(), self._get_session() as session:
             session.execute(delete(ClaimModel).where(ClaimModel.id == claim_id))
 
+    def get_active_claim_for_load(self, load_id: str) -> Optional[Claim]:
+        with self._get_session() as session:
+            row = session.execute(
+                select(ClaimModel).where(ClaimModel.load_id == load_id,
+                                         ClaimModel.status.in_(LIVE_CLAIM_STATUSES))).scalars().first()
+            return DomainConv.claim_to_domain(row) if row else None
+
+    def list_claims_by_carrier(self, carrier_id: str) -> list[Claim]:
+        with self._get_session() as session:
+            rows = session.execute(
+                select(ClaimModel).where(ClaimModel.carrier_id == carrier_id)
+                .order_by(ClaimModel.claimed_at.desc())).scalars().all()
+            return [DomainConv.claim_to_domain(r) for r in rows]
+
     # ---- loads --------------------------------------------------------
     def get_load(self, load_id: str, for_update: bool = False) -> Optional[Load]:
         with self._get_session() as session:
@@ -225,14 +243,72 @@ class PostgresqlHaulLinkRepo(HaulLinkRepository):
         with self.transaction(), self._get_session() as session:
             session.execute(delete(LoadModel).where(LoadModel.id == load_id))
 
-    def claim_if_open(self, load_id: str, carrier_id: str) -> bool:
-        """The atomic race guard. Exactly one concurrent caller sees rowcount == 1."""
-        with self.transaction(), self._get_session() as session:
-            result = session.execute(
-                update(LoadModel)
-                .where(LoadModel.id == load_id, LoadModel.status == LoadStatus.OPEN.value)
-                .values(status=LoadStatus.CLAIMED.value, claimed_by_carrier_id=carrier_id))
-            return result.rowcount == 1
+    def hold_if_open(self, load_id: str, carrier_id: str) -> bool:
+        """Race guard #1. Exactly one concurrent caller sees rowcount == 1."""
+        try:
+            with self.transaction(), self._get_session() as session:
+                result = session.execute(
+                    update(LoadModel)
+                    .where(LoadModel.id == load_id, LoadModel.status == LoadStatus.OPEN.value)
+                    .values(status=LoadStatus.ON_HOLD.value, claimed_by_carrier_id=carrier_id))
+                
+            return True
+        except SQLAlchemyError as e:
+            # Log the error for debugging purposes
+            print(f"Database error occurred: {e}")
+            return False
+
+        
+    def transition_load_status(self, load_id: str, expected: LoadStatus, new: LoadStatus,
+                               only_if_carrier: Optional[str] = None,
+                               clear_carrier: bool = False) -> bool:
+        """Compare-and-set on the load status (optionally on the holding carrier too)."""
+        conditions = [LoadModel.id == load_id, LoadModel.status == expected.value]
+        if only_if_carrier is not None:
+            conditions.append(LoadModel.claimed_by_carrier_id == only_if_carrier)
+        values: dict = {"status": new.value}
+        if clear_carrier:
+            values["claimed_by_carrier_id"] = None
+
+        try:    
+            with self.transaction(), self._get_session() as session:
+                result = session.execute(update(LoadModel).where(*conditions).values(**values))
+            return True
+        except SQLAlchemyError as e:
+            # Log the error for debugging purposes
+            print(f"Database error occurred: {e}")
+            return False
+
+    # In case error happens during a third party payment process, we need to release the hold on the load and make it available for other carriers to claim. 
+    # This method will reopen loads that have been stuck in the "on_hold" status since before a specified cutoff time.
+    def release_stale_holds(self, cutoff: datetime) -> bool:
+        try:
+            with self.transaction(), self._get_session() as session:
+                result = session.execute(
+                    update(LoadModel)
+                    .where(LoadModel.status == LoadStatus.ON_HOLD.value, LoadModel.updated_at < cutoff)
+                    .values(status=LoadStatus.OPEN.value, claimed_by_carrier_id=None))
+            return True
+        except SQLAlchemyError as e:
+            # Log the error for debugging purposes
+            print(f"Database error occurred: {e}")
+            return False
+
+    def list_open_loads(self, equipment: Optional[EquipmentType] = None,
+                        limit: int = 50, offset: int = 0) -> list[Load]:
+        stmt = select(LoadModel).where(LoadModel.status == LoadStatus.OPEN.value)
+        if equipment is not None:
+            stmt = stmt.where(LoadModel.equipment_needed == equipment.value)
+        stmt = stmt.order_by(LoadModel.created_at.desc()).limit(limit).offset(offset)
+        with self._get_session() as session:
+            return [DomainConv.load_to_domain(r) for r in session.execute(stmt).scalars().all()]
+
+    def list_loads_by_shipper(self, shipper_id: str) -> list[Load]:
+        with self._get_session() as session:
+            rows = session.execute(
+                select(LoadModel).where(LoadModel.shipper_id == shipper_id)
+                .order_by(LoadModel.created_at.desc())).scalars().all()
+            return [DomainConv.load_to_domain(r) for r in rows]
 
     # ---- carriers -----------------------------------------------------
     def get_carrier(self, carrier_id: str, for_update: bool = False) -> Optional[Carrier]:

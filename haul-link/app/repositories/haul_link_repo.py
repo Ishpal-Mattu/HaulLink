@@ -1,8 +1,9 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Optional
 
-from app.domains.enums import Role
+from app.domains.enums import EquipmentType, LoadStatus, Role
 from app.domains.money import Money
 from app.domains.models import Load, Shipper, Carrier, Payment, Claim
 
@@ -28,6 +29,14 @@ class ClaimRepository(ABC):
     @abstractmethod
     def delete_claim(self, claim_id: str): ...
 
+    @abstractmethod
+    def get_active_claim_for_load(self, load_id: str) -> Optional[Claim]:
+        """The live claim for this load (status CLAIMED or COMPLETED), if any.
+        At most one exists, enforced by the uq_claims_one_active_per_load index."""
+
+    @abstractmethod
+    def list_claims_by_carrier(self, carrier_id: str) -> list[Claim]: ...
+
 
 class LoadRepository(ABC):
     @abstractmethod
@@ -43,8 +52,27 @@ class LoadRepository(ABC):
     def delete_load(self, load_id: str): ...
 
     @abstractmethod
-    def claim_if_open(self, load_id: str, carrier_id: str) -> bool:
-        """Atomic race guard: UPDATE ... WHERE status='open'. True only for the winner."""
+    def hold_if_open(self, load_id: str, carrier_id: str) -> bool:
+        """Race guard #1: UPDATE ... SET status='on_hold', claimed_by=:carrier
+        WHERE id=:id AND status='open'. True only for the single winner."""
+
+    @abstractmethod
+    def transition_load_status(self, load_id: str, expected: LoadStatus, new: LoadStatus,
+                               only_if_carrier: Optional[str] = None,
+                               clear_carrier: bool = False) -> bool:
+        """Compare-and-set: UPDATE ... SET status=:new WHERE id=:id AND status=:expected
+        [AND claimed_by=:only_if_carrier]. True if exactly one row changed."""
+
+    @abstractmethod
+    def release_stale_holds(self, cutoff: datetime) -> int:
+        """Reopen loads stuck in on_hold since before `cutoff` (crash recovery)."""
+
+    @abstractmethod
+    def list_open_loads(self, equipment: Optional[EquipmentType] = None,
+                        limit: int = 50, offset: int = 0) -> list[Load]: ...
+
+    @abstractmethod
+    def list_loads_by_shipper(self, shipper_id: str) -> list[Load]: ...
 
 
 class CarrierRepository(ABC):

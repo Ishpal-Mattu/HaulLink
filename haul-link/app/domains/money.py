@@ -31,13 +31,11 @@ class Money:
         currency = self.currency.value if isinstance(self.currency, Enum) else self.currency
         if currency not in SUPPORTED_CURRENCIES:
             raise ValidationError(f"Unsupported currency: {currency}.")
-        # Normalize: DB values like Decimal('600.0000') become Decimal('600.00').
         object.__setattr__(self, "amount", rounded)
         object.__setattr__(self, "currency", currency)
 
     @classmethod
     def from_decimal_string(cls, amount: str, currency: str = "CAD") -> "Money":
-        """Parse '600.00' without touching floats."""
         try:
             value = Decimal(amount)
         except InvalidOperation:
@@ -72,11 +70,6 @@ class Revenue:
 
 
 def split_commission(total: Money, commission_bps: int = DEFAULT_COMMISSION_BPS) -> Revenue:
-    """Split a total into platform fee and carrier payout.
-
-    The fee is rounded half-up to the nearest cent and the payout is
-    total - fee, so fee + payout always equals total exactly.
-    """
     if not 0 <= commission_bps <= BPS_DENOMINATOR:
         raise ValidationError("Commission must be between 0 and 10000 bps.")
     raw_fee = total.amount * commission_bps / BPS_DENOMINATOR

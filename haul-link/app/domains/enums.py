@@ -21,7 +21,7 @@ class LoadStatus(str, Enum):
     CLAIMED = "claimed"
     PICKED_UP = "picked_up"
     DELIVERED = "delivered"
-    CANCELED = "canceled"          # canceled by shipper
+    CANCELED = "canceled"          # canceled by shipper or claiming carrier
 
 
 class ClaimStatus(str, Enum):
