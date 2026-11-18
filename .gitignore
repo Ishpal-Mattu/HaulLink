@@ -177,3 +177,7 @@ alembic/offline_output.sql
 
 # MacOs
 .DS_Store
+
+#docker
+docker-compose.yml
+docker-compose.override.yml
