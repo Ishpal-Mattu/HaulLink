@@ -4,7 +4,13 @@ SQLAlchemy>=2.0
 psycopg[binary]>=3.1
 alembic>=1.13
 pydantic>=2.6
-PyJWT>=2.8
+PyJWT[crypto]>=2.8
 pwdlib[argon2]>=0.2
+jinja2>=3.1
+python-multipart>=0.0.9
+tzdata>=2024.1
+python-dotenv>=1.0
+# tests
 httpx>=0.27
 pytest>=8.0
+jsonschema>=4.18

@@ -1,22 +1,35 @@
-from fastapi import APIRouter, Depends
+"""The JSON API for accounts: register, log in, log out.
 
-from app.api.deps import Services, get_services
+Logging in returns a token. The client sends it back on every request as
+"Authorization: Bearer <token>". (Browsers log in through app/web/pages.py instead,
+which puts the same token in a cookie.)
+"""
+from fastapi import APIRouter, Request, Response
+
+from app.api.deps import service
 from app.api.schemas import LoginRequest, RegisterRequest
 from app.domains.enums import Role
+from app.web.rendering import AUTH_COOKIE, redirect, wants_html
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-@router.post("/register/shipper", status_code=201)
-def register_shipper(body: RegisterRequest, s: Services = Depends(get_services)):
-    return {"id": s.auth.register(Role.SHIPPER, body.name, body.email, body.password), "role": "shipper"}
-
-
-@router.post("/register/carrier", status_code=201)
-def register_carrier(body: RegisterRequest, s: Services = Depends(get_services)):
-    return {"id": s.auth.register(Role.CARRIER, body.name, body.email, body.password), "role": "carrier"}
+@router.post("/register/{role}", status_code=201)
+def register(role: Role, body: RegisterRequest):
+    """The role comes from the URL the caller chose, never from the request body."""
+    return service.register(role, body.name, body.email, body.password)
 
 
 @router.post("/login")
-def login(body: LoginRequest, s: Services = Depends(get_services)):
-    return {"accessToken": s.auth.login(body.email, body.password), "tokenType": "bearer"}
+def login(body: LoginRequest):
+    token = service.login(body.email, body.password)
+    return {"accessToken": token, "tokenType": "bearer"}
+
+
+@router.post("/logout")
+def logout(request: Request):
+    """A Bearer token cannot be "turned off" by the server: a JSON client logs out by
+    throwing its token away. A browser logs out by having its cookie deleted."""
+    response = redirect("/?notice=logged_out") if wants_html(request) else Response(status_code=204)
+    response.delete_cookie(AUTH_COOKIE, path="/")
+    return response

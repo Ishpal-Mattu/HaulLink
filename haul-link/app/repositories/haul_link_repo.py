@@ -1,5 +1,4 @@
 from abc import ABC, abstractmethod
-from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
@@ -66,7 +65,8 @@ class LoadRepository(ABC):
 
     @abstractmethod
     def release_stale_holds(self, cutoff: datetime) -> int:
-        """Reopen loads stuck in on_hold since before `cutoff` (crash recovery)."""
+        """Reopen loads stuck in on_hold since before `cutoff` (crash recovery).
+        Kept for a later stage of the project; nothing calls it yet."""
 
     @abstractmethod
     def list_open_loads(self, equipment: Optional[EquipmentType] = None,
@@ -142,8 +142,5 @@ class PaymentRepository(ABC):
 
 class HaulLinkRepository(ClaimRepository, LoadRepository, CarrierRepository, ShipperRepository,
                          CredentialsRepository, IdempotencyKeyRepository, PaymentRepository, ABC):
-    """Abstract base class for the Haul Link repository."""
-
-    @abstractmethod
-    def transaction(self) -> AbstractContextManager[None]:
-        """Context manager: one database transaction per use case."""
+    """Everything the service needs from storage. The service only knows this list of
+    methods, not that the data lives in PostgreSQL."""

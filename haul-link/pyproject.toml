@@ -5,3 +5,8 @@ requires-python = ">=3.14"
 dependencies = [
     "fastapi[standard]>=0.156.4",
 ]
+
+# pytest settings: only look in tests/, and let the tests "import app"
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

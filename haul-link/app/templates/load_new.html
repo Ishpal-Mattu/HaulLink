@@ -1,0 +1,144 @@
+{% include "partials/_header.html" %}
+{% macro stop(prefix, label) %}
+<fieldset class="border rounded bg-white p-4 mb-4">
+  <legend class="float-none w-auto px-2 fs-5">{{ label }} Information</legend>
+  <div class="mb-3">
+    <label for="{{ prefix }}-address" class="form-label">Street Address *</label>
+    <input type="text" class="form-control" id="{{ prefix }}-address" name="{{ prefix }}Address" maxlength="300"
+           value="{{ form.get(prefix ~ 'Address', '') }}" required>
+  </div>
+  <div class="row">
+    <div class="col-md-6 mb-3">
+      <label for="{{ prefix }}-city" class="form-label">City *</label>
+      <input type="text" class="form-control" id="{{ prefix }}-city" name="{{ prefix }}City" maxlength="100"
+             value="{{ form.get(prefix ~ 'City', '') }}" required>
+    </div>
+    <div class="col-md-6 mb-3">
+      <label for="{{ prefix }}-region" class="form-label">Province / State *</label>
+      <input type="text" class="form-control" id="{{ prefix }}-region" name="{{ prefix }}Region" maxlength="100"
+             value="{{ form.get(prefix ~ 'Region', '') }}" required>
+    </div>
+  </div>
+  <div class="row">
+    <div class="col-md-6 mb-3">
+      <label for="{{ prefix }}-postal" class="form-label">Postal / ZIP Code *</label>
+      <input type="text" class="form-control" id="{{ prefix }}-postal" name="{{ prefix }}PostalCode" maxlength="20"
+             value="{{ form.get(prefix ~ 'PostalCode', '') }}" required>
+    </div>
+    <div class="col-md-6 mb-3">
+      <label for="{{ prefix }}-country" class="form-label">Country *</label>
+      <select class="form-select" id="{{ prefix }}-country" name="{{ prefix }}Country" required>
+        <option value="CA" {% if form.get(prefix ~ 'Country') == 'CA' %}selected{% endif %}>Canada</option>
+        <option value="US" {% if form.get(prefix ~ 'Country') == 'US' %}selected{% endif %}>United States</option>
+      </select>
+    </div>
+  </div>
+  <div class="row">
+    <div class="col-md-4 mb-3">
+      <label for="{{ prefix }}-start" class="form-label">{{ label }} Window Starts *</label>
+      <input type="datetime-local" class="form-control" id="{{ prefix }}-start" name="{{ prefix }}WindowStart"
+             value="{{ form.get(prefix ~ 'WindowStart', '') }}" required>
+    </div>
+    <div class="col-md-4 mb-3">
+      <label for="{{ prefix }}-end" class="form-label">{{ label }} Window Ends *</label>
+      <input type="datetime-local" class="form-control" id="{{ prefix }}-end" name="{{ prefix }}WindowEnd"
+             value="{{ form.get(prefix ~ 'WindowEnd', '') }}" required>
+    </div>
+    <div class="col-md-4 mb-3">
+      <label for="{{ prefix }}-timezone" class="form-label">Time Zone *</label>
+      <select class="form-select" id="{{ prefix }}-timezone" name="{{ prefix }}TimeZone" required>
+        {% for tz in TIME_ZONES %}
+          <option value="{{ tz }}" {% if form.get(prefix ~ 'TimeZone') == tz %}selected{% endif %}>{{ tz }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+  <div class="row">
+    <div class="col-md-6 mb-3">
+      <label for="{{ prefix }}-contact" class="form-label">Contact Name *</label>
+      <input type="text" class="form-control" id="{{ prefix }}-contact" name="{{ prefix }}ContactName" maxlength="200"
+             value="{{ form.get(prefix ~ 'ContactName', '') }}" required>
+    </div>
+    <div class="col-md-6 mb-3">
+      <label for="{{ prefix }}-phone" class="form-label">Contact Phone *</label>
+      <input type="tel" class="form-control" id="{{ prefix }}-phone" name="{{ prefix }}ContactPhone" maxlength="40"
+             value="{{ form.get(prefix ~ 'ContactPhone', '') }}" required>
+    </div>
+  </div>
+</fieldset>
+{% endmacro %}
+
+<h1 class="mb-4">Post a Load</h1>
+<form action="/web/loads" method="post">
+  <fieldset class="border rounded bg-white p-4 mb-4">
+    <legend class="float-none w-auto px-2 fs-5">Cargo Details</legend>
+    <div class="mb-3">
+      <label for="title" class="form-label">Load Title *</label>
+      <input type="text" class="form-control" id="title" name="title" maxlength="200"
+             placeholder="10 pallets of packaged furniture" value="{{ form.get('title', '') }}" required>
+    </div>
+    <div class="mb-3">
+      <label for="description" class="form-label">Cargo Description *</label>
+      <textarea class="form-control" id="description" name="description" rows="3" maxlength="5000" required>{{ form.get('description', '') }}</textarea>
+    </div>
+    <div class="row">
+      <div class="col-md-4 mb-3">
+        <label for="weight" class="form-label">Total Weight (kg) *</label>
+        <input type="number" class="form-control" id="weight" name="weightKg" min="0.01" step="0.01"
+               value="{{ form.get('weightKg', '') }}" required>
+      </div>
+      <div class="col-md-4 mb-3">
+        <label for="equipment" class="form-label">Required Equipment *</label>
+        <select class="form-select" id="equipment" name="equipmentType" required>
+          <option value="">Select equipment</option>
+          {% for value, label in EQUIPMENT_LABELS.items() %}
+            <option value="{{ value }}" {% if form.get('equipmentType') == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-4 mb-3">
+        <label for="pallets" class="form-label">Pallet Count</label>
+        <input type="number" class="form-control" id="pallets" name="palletCount" min="1" step="1"
+               value="{{ form.get('palletCount', '') }}">
+      </div>
+    </div>
+  </fieldset>
+
+  {{ stop("pickup", "Pickup") }}
+  {{ stop("delivery", "Delivery") }}
+
+  <fieldset class="border rounded bg-white p-4 mb-4">
+    <legend class="float-none w-auto px-2 fs-5">Pricing</legend>
+    <div class="row">
+      <div class="col-md-6 mb-3">
+        <label for="price" class="form-label">Total Shipper Price *</label>
+        <input type="number" class="form-control" id="price" name="totalPrice" min="0.01" step="0.01"
+               placeholder="600.00" value="{{ form.get('totalPrice', '') }}" required>
+        <div class="form-text">Amount before HaulLink's commission is deducted.</div>
+      </div>
+      <div class="col-md-6 mb-3">
+        <label for="currency" class="form-label">Currency *</label>
+        <select class="form-select" id="currency" name="currency" required>
+          <option value="CAD" {% if form.get('currency') == 'CAD' %}selected{% endif %}>CAD - Canadian Dollar</option>
+          <option value="USD" {% if form.get('currency') == 'USD' %}selected{% endif %}>USD - US Dollar</option>
+        </select>
+      </div>
+    </div>
+  </fieldset>
+
+  <fieldset class="border rounded bg-white p-4 mb-4">
+    <legend class="float-none w-auto px-2 fs-5">Additional Instructions</legend>
+    <label for="instructions" class="form-label">Handling and Access Instructions</label>
+    <textarea class="form-control" id="instructions" name="instructions" rows="3" maxlength="5000"
+              placeholder="Forklift available. Call 30 minutes before arrival.">{{ form.get('instructions', '') }}</textarea>
+  </fieldset>
+
+  <div class="form-check mb-4">
+    <input type="checkbox" class="form-check-input" id="confirmation" name="detailsConfirmed" value="true" required>
+    <label for="confirmation" class="form-check-label">I confirm that the shipment details are accurate.</label>
+  </div>
+
+  <button type="submit" class="btn btn-primary">Post Load</button>
+  <a href="/loads" class="btn btn-secondary">Cancel</a>
+</form>
+{% include "partials/_footer.html" %}

@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import threading
 from contextlib import contextmanager
 from datetime import datetime
-from typing import Generator, Optional
+from typing import Iterator, Optional
 from typing import cast
 
 from sqlalchemy.engine import CursorResult
@@ -19,7 +18,6 @@ from app.domains.models import Carrier, Claim, Contact, Load, Location, Payment,
 from app.domains.money import Money, Revenue
 from app.repositories.haul_link_repo import Credentials, HaulLinkRepository
 
-from sqlalchemy.exc import SQLAlchemyError
 
 LIVE_CLAIM_STATUSES = (ClaimStatus.CLAIMED.value, ClaimStatus.COMPLETED.value)
 
@@ -141,126 +139,83 @@ def _claim_values(claim: Claim) -> dict:
 
 
 class PostgresqlHaulLinkRepo(HaulLinkRepository):
-    """PostgreSQL implementation.
+    """All the SQL lives here. Every method works inside ONE database session.
 
-    Thread-local session: use it from synchronous request handlers (FastAPI `def` routes run
-    in a thread pool, one thread per request). Do NOT call it from `async def` routes.
-    Wrap each use case in `with repo.transaction():` so row locks are actually held.
+    The methods never commit by themselves. You open a unit of work, call as many
+    methods as you need, and they are all saved together at the end (see unit_of_work below).
     """
 
-    def __init__(self, session_factory: sessionmaker, lock_rows: bool = True):
-        self._session_factory = session_factory
-        self._lock_rows = lock_rows
-        self._local = threading.local()
-
-    @contextmanager
-    def transaction(self) -> Generator[None, None, None]:
-        if getattr(self._local, "session", None) is not None:
-            yield                       # already inside a transaction: join it
-            return
-
-        session = self._session_factory()
-        self._local.session = session
-        try:
-            yield
-            session.commit()
-        except Exception:
-            session.rollback()
-            raise
-        finally:
-            self._local.session = None
-            session.close()
-
-    @contextmanager
-    def _get_session(self) -> Generator[Session, None, None]:
-        current = getattr(self._local, "session", None)
-        if current is not None:
-            yield current
-            return
-        session = self._session_factory()
-        try:
-            yield session
-        finally:
-            session.close()
-
-    def _lock(self, for_update: bool) -> bool:
-        return for_update and self._lock_rows
+    def __init__(self, session: Session):
+        self._session = session
 
     # ---- claims -------------------------------------------------------
     def get_claim(self, claim_id: str, for_update: bool = False) -> Optional[Claim]:
-        with self._get_session() as session:
-            row = session.get(ClaimModel, claim_id, with_for_update=self._lock(for_update))
-            return DomainConv.claim_to_domain(row) if row else None
+        row = self._session.get(ClaimModel, claim_id, with_for_update=for_update, populate_existing=for_update)
+        return DomainConv.claim_to_domain(row) if row else None
 
     def save_claim(self, claim: Claim):
-        with self.transaction(), self._get_session() as session:
-            session.add(ClaimModel(id=claim.id, **_claim_values(claim)))
-            session.flush()
+        self._session.add(ClaimModel(id=claim.id, **_claim_values(claim)))
+        self._session.flush()
 
     def update_claim_status(self, claim_id: str, new_status: ClaimStatus):
-        with self.transaction(), self._get_session() as session:
-            session.execute(
-                update(ClaimModel).where(ClaimModel.id == claim_id).values(status=new_status.value))
+        self._session.execute(
+            update(ClaimModel).where(ClaimModel.id == claim_id).values(status=new_status.value))
 
     def update_claim(self, claim_id: str, claim: Claim):
-        with self.transaction(), self._get_session() as session:
-            session.execute(
-                update(ClaimModel).where(ClaimModel.id == claim_id).values(**_claim_values(claim)))
+        self._session.execute(
+            update(ClaimModel).where(ClaimModel.id == claim_id).values(**_claim_values(claim)))
 
     def delete_claim(self, claim_id: str):
-        with self.transaction(), self._get_session() as session:
-            session.execute(delete(ClaimModel).where(ClaimModel.id == claim_id))
+        self._session.execute(delete(ClaimModel).where(ClaimModel.id == claim_id))
 
     def get_active_claim_for_load(self, load_id: str) -> Optional[Claim]:
-        with self._get_session() as session:
-            row = session.execute(
-                select(ClaimModel).where(ClaimModel.load_id == load_id,
-                                         ClaimModel.status.in_(LIVE_CLAIM_STATUSES))).scalars().first()
-            return DomainConv.claim_to_domain(row) if row else None
+        row = self._session.execute(
+            select(ClaimModel).where(ClaimModel.load_id == load_id,
+                                     ClaimModel.status.in_(LIVE_CLAIM_STATUSES))).scalars().first()
+        return DomainConv.claim_to_domain(row) if row else None
 
     def list_claims_by_carrier(self, carrier_id: str) -> list[Claim]:
-        with self._get_session() as session:
-            rows = session.execute(
-                select(ClaimModel).where(ClaimModel.carrier_id == carrier_id)
-                .order_by(ClaimModel.claimed_at.desc())).scalars().all()
-            return [DomainConv.claim_to_domain(r) for r in rows]
+        rows = self._session.execute(
+            select(ClaimModel).where(ClaimModel.carrier_id == carrier_id)
+            .order_by(ClaimModel.claimed_at.desc())).scalars().all()
+        return [DomainConv.claim_to_domain(r) for r in rows]
 
     # ---- loads --------------------------------------------------------
     def get_load(self, load_id: str, for_update: bool = False) -> Optional[Load]:
-        with self._get_session() as session:
-            row = session.get(LoadModel, load_id, with_for_update=self._lock(for_update))
-            return DomainConv.load_to_domain(row) if row else None
+        row = self._session.get(LoadModel, load_id, with_for_update=for_update, populate_existing=for_update)
+        return DomainConv.load_to_domain(row) if row else None
 
     def save_load(self, load: Load):
-        with self.transaction(), self._get_session() as session:
-            session.add(LoadModel(id=load.id, **_load_values(load)))
-            session.flush()
+        self._session.add(LoadModel(id=load.id, **_load_values(load)))
+        self._session.flush()
 
     def update_load(self, load_id: str, load: Load):
-        with self.transaction(), self._get_session() as session:
-            session.execute(
-                update(LoadModel).where(LoadModel.id == load_id).values(**_load_values(load)))
+        self._session.execute(
+            update(LoadModel).where(LoadModel.id == load_id).values(**_load_values(load)))
 
     def delete_load(self, load_id: str):
-        with self.transaction(), self._get_session() as session:
-            session.execute(delete(LoadModel).where(LoadModel.id == load_id))
+        self._session.execute(delete(LoadModel).where(LoadModel.id == load_id))
 
     def hold_if_open(self, load_id: str, carrier_id: str) -> bool:
-        """Race guard #1. Exactly one concurrent caller sees rowcount == 1."""
-        with self.transaction(), self._get_session() as session:
-            result = cast(CursorResult, session.execute(
-            update(LoadModel)
-                .where(LoadModel.id == load_id, LoadModel.status == LoadStatus.OPEN.value)
-                .values(status=LoadStatus.ON_HOLD.value, claimed_by_carrier_id=carrier_id)))
-            return result.rowcount == 1
+        """Race guard #1. The check and the change happen in ONE SQL statement:
 
-        
+            UPDATE loads SET status = 'on_hold', claimed_by_carrier_id = :carrier
+            WHERE id = :id AND status = 'open'
+
+        PostgreSQL locks the row while it updates it. If 10 carriers send this at the
+        same moment, the first one changes the row; the other 9 wait, then see that the
+        status is no longer 'open', so they change 0 rows. Exactly one caller gets True."""
+        result = cast(CursorResult, self._session.execute(
+            update(LoadModel)
+            .where(LoadModel.id == load_id, LoadModel.status == LoadStatus.OPEN.value)
+            .values(status=LoadStatus.ON_HOLD.value, claimed_by_carrier_id=carrier_id)))
+        return result.rowcount == 1
+
     def transition_load_status(self, load_id: str, expected: LoadStatus, new: LoadStatus,
                                only_if_carrier: Optional[str] = None,
                                clear_carrier: bool = False) -> bool:
         """Compare-and-set on the load status (optionally on the holding carrier too)."""
         conditions = [LoadModel.id == load_id, LoadModel.status == expected.value]
-       
         if only_if_carrier is not None:
             conditions.append(LoadModel.claimed_by_carrier_id == only_if_carrier)
         values: dict = {"status": new.value}
@@ -268,20 +223,19 @@ class PostgresqlHaulLinkRepo(HaulLinkRepository):
         if clear_carrier:
             values["claimed_by_carrier_id"] = None
 
-        with self.transaction(), self._get_session() as session:
-            result = cast(CursorResult, session.execute(
-                update(LoadModel).where(*conditions).values(**values)))
-            return result.rowcount == 1
+        result = cast(CursorResult, self._session.execute(
+            update(LoadModel).where(*conditions).values(**values)))
+        return result.rowcount == 1
 
-    # In case error happens during a third party payment process, we need to release the hold on the load and make it available for other carriers to claim. 
+    # In case an error happens during a third party payment process, we need to release the hold on the load and make it available for other carriers to claim.
     # This method will reopen loads that have been stuck in the "on_hold" status since before a specified cutoff time.
+    # Not called anywhere yet: the sweeper that uses it comes in a later stage of the project.
     def release_stale_holds(self, cutoff: datetime) -> int:
-        with self.transaction(), self._get_session() as session:
-            result = cast(CursorResult, session.execute(
-                update(LoadModel)
-                .where(LoadModel.status == LoadStatus.ON_HOLD.value, LoadModel.updated_at < cutoff)
-                .values(status=LoadStatus.OPEN.value, claimed_by_carrier_id=None)))
-            return result.rowcount
+        result = cast(CursorResult, self._session.execute(
+            update(LoadModel)
+            .where(LoadModel.status == LoadStatus.ON_HOLD.value, LoadModel.updated_at < cutoff)
+            .values(status=LoadStatus.OPEN.value, claimed_by_carrier_id=None)))
+        return result.rowcount
 
     def list_open_loads(self, equipment: Optional[EquipmentType] = None,
                         limit: int = 50, offset: int = 0) -> list[Load]:
@@ -289,102 +243,88 @@ class PostgresqlHaulLinkRepo(HaulLinkRepository):
         if equipment is not None:
             stmt = stmt.where(LoadModel.equipment_needed == equipment.value)
         stmt = stmt.order_by(LoadModel.created_at.desc()).limit(limit).offset(offset)
-        with self._get_session() as session:
-            return [DomainConv.load_to_domain(r) for r in session.execute(stmt).scalars().all()]
+        return [DomainConv.load_to_domain(r) for r in self._session.execute(stmt).scalars().all()]
 
     def list_loads_by_shipper(self, shipper_id: str) -> list[Load]:
-        with self._get_session() as session:
-            rows = session.execute(
-                select(LoadModel).where(LoadModel.shipper_id == shipper_id)
-                .order_by(LoadModel.created_at.desc())).scalars().all()
-            return [DomainConv.load_to_domain(r) for r in rows]
+        rows = self._session.execute(
+            select(LoadModel).where(LoadModel.shipper_id == shipper_id)
+            .order_by(LoadModel.created_at.desc())).scalars().all()
+        return [DomainConv.load_to_domain(r) for r in rows]
 
     # ---- carriers -----------------------------------------------------
     def get_carrier(self, carrier_id: str, for_update: bool = False) -> Optional[Carrier]:
-        with self._get_session() as session:
-            row = session.get(CarrierModel, carrier_id, with_for_update=self._lock(for_update))
-            return DomainConv.carrier_to_domain(row) if row else None
+        row = self._session.get(CarrierModel, carrier_id, with_for_update=for_update, populate_existing=for_update)
+        return DomainConv.carrier_to_domain(row) if row else None
 
     def save_carrier(self, carrier: Carrier, password_hash: str):
-        with self.transaction(), self._get_session() as session:
-            session.add(CarrierModel(
-                id=carrier.id, name=carrier.name, email=carrier.email,
-                password_hash=password_hash, balance=carrier.balance.amount))
-            session.flush()
+        self._session.add(CarrierModel(
+            id=carrier.id, name=carrier.name, email=carrier.email,
+            password_hash=password_hash, balance=carrier.balance.amount))
+        self._session.flush()
 
     def update_carrier(self, carrier_id: str, carrier: Carrier):
         """Profile fields only. Balance changes go through credit_carrier_balance()."""
-        with self.transaction(), self._get_session() as session:
-            session.execute(
-                update(CarrierModel).where(CarrierModel.id == carrier_id)
-                .values(name=carrier.name, email=carrier.email))
+        self._session.execute(
+            update(CarrierModel).where(CarrierModel.id == carrier_id)
+            .values(name=carrier.name, email=carrier.email))
 
     def delete_carrier(self, carrier_id: str):
-        with self.transaction(), self._get_session() as session:
-            session.execute(delete(CarrierModel).where(CarrierModel.id == carrier_id))
+        self._session.execute(delete(CarrierModel).where(CarrierModel.id == carrier_id))
 
     def credit_carrier_balance(self, carrier_id: str, amount: Money) -> None:
-        with self.transaction(), self._get_session() as session:
-            session.execute(
-                update(CarrierModel).where(CarrierModel.id == carrier_id)
-                .values(balance=CarrierModel.balance + amount.amount))
+        self._session.execute(
+            update(CarrierModel).where(CarrierModel.id == carrier_id)
+            .values(balance=CarrierModel.balance + amount.amount))
 
     # ---- shippers -----------------------------------------------------
     def get_shipper(self, shipper_id: str, for_update: bool = False) -> Optional[Shipper]:
-        with self._get_session() as session:
-            row = session.get(ShipperModel, shipper_id, with_for_update=self._lock(for_update))
-            return DomainConv.shipper_to_domain(row) if row else None
+        row = self._session.get(ShipperModel, shipper_id, with_for_update=for_update, populate_existing=for_update)
+        return DomainConv.shipper_to_domain(row) if row else None
 
     def save_shipper(self, shipper: Shipper, password_hash: str):
-        with self.transaction(), self._get_session() as session:
-            session.add(ShipperModel(
-                id=shipper.id, name=shipper.name, email=shipper.email, password_hash=password_hash))
-            session.flush()
+        self._session.add(ShipperModel(
+            id=shipper.id, name=shipper.name, email=shipper.email, password_hash=password_hash))
+        self._session.flush()
 
     def update_shipper(self, shipper_id: str, shipper: Shipper):
-        with self.transaction(), self._get_session() as session:
-            session.execute(
-                update(ShipperModel).where(ShipperModel.id == shipper_id)
-                .values(name=shipper.name, email=shipper.email))
+        self._session.execute(
+            update(ShipperModel).where(ShipperModel.id == shipper_id)
+            .values(name=shipper.name, email=shipper.email))
 
     def delete_shipper(self, shipper_id: str):
-        with self.transaction(), self._get_session() as session:
-            session.execute(delete(ShipperModel).where(ShipperModel.id == shipper_id))
+        self._session.execute(delete(ShipperModel).where(ShipperModel.id == shipper_id))
 
     # ---- credentials (login) -------------------------------------------
     def get_credentials_by_email(self, email: str) -> Optional[Credentials]:
-        with self._get_session() as session:
-            row = session.execute(
-                select(ShipperModel.id, ShipperModel.password_hash)
-                .where(ShipperModel.email == email)).first()
-            if row:
-                return Credentials(user_id=row.id, role=Role.SHIPPER, password_hash=row.password_hash)
-            row = session.execute(
-                select(CarrierModel.id, CarrierModel.password_hash)
-                .where(CarrierModel.email == email)).first()
-            if row:
-                return Credentials(user_id=row.id, role=Role.CARRIER, password_hash=row.password_hash)
-            return None
+        row = self._session.execute(
+            select(ShipperModel.id, ShipperModel.password_hash)
+            .where(ShipperModel.email == email)).first()
+        if row:
+            return Credentials(user_id=row.id, role=Role.SHIPPER, password_hash=row.password_hash)
+        row = self._session.execute(
+            select(CarrierModel.id, CarrierModel.password_hash)
+            .where(CarrierModel.email == email)).first()
+        if row:
+            return Credentials(user_id=row.id, role=Role.CARRIER, password_hash=row.password_hash)
+        return None
 
     # ---- idempotency keys ----------------------------------------------
     def get_idempotency_key(self, key: str, carrier_id: str,
                             with_for_update: bool = False) -> Optional[tuple[str, dict]]:
-        with self._get_session() as session:
-            row = session.get(IdempotencyKeyModel, (key, carrier_id),
-                              with_for_update=self._lock(with_for_update))
-            if row is None:
-                return None
-            return row.request_hash, {"status": row.response_status, "body": row.response_body}
+        row = self._session.get(IdempotencyKeyModel, (key, carrier_id),
+                          with_for_update=with_for_update)
+        if row is None:
+            return None
+        return row.request_hash, {"status": row.response_status, "body": row.response_body}
 
     def save_idempotency_key(self, key: str, carrier_id: str, request_hash: str,
                              status: int, body: dict) -> bool:
-        with self.transaction(), self._get_session() as session:
-            result = session.execute(
-                pg_insert(IdempotencyKeyModel)
-                .values(key=key, carrier_id=carrier_id, request_hash=request_hash,
-                        response_status=status, response_body=body)
-                .on_conflict_do_nothing(index_elements=["key", "carrier_id"]))
-            return result.rowcount == 1
+        result = self._session.execute(
+            pg_insert(IdempotencyKeyModel)
+            .values(key=key, carrier_id=carrier_id, request_hash=request_hash,
+                    response_status=status, response_body=body)
+            .on_conflict_do_nothing(index_elements=["key", "carrier_id"]))
+        return result.rowcount == 1
 
     # ---- payments (TODO: Phase 3) -----------------------------------------
     def get_payment(self, payment_id: str):
@@ -398,3 +338,25 @@ class PostgresqlHaulLinkRepo(HaulLinkRepository):
 
     def delete_payment(self, payment_id: str):
         raise NotImplementedError
+
+
+@contextmanager
+def unit_of_work(session_factory: sessionmaker) -> Iterator[PostgresqlHaulLinkRepo]:
+    """One database transaction (same idea as _UnitOfWork in the course's storage.py).
+
+        with unit_of_work(session_factory) as repo:
+            load = repo.get_load(load_id, for_update=True)
+            ...
+        # leaving the block normally -> COMMIT;  an exception -> ROLLBACK
+
+    Every request gets its own session this way, so two requests never share one.
+    """
+    session = session_factory()
+    try:
+        yield PostgresqlHaulLinkRepo(session)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()

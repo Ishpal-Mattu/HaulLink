@@ -1,5 +1,6 @@
 """Domain errors. The API layer maps each `code` to an HTTP status (app/api/errors.py)."""
 
+from __future__ import annotations
 
 class DomainError(Exception):
     code = "DOMAIN_ERROR"

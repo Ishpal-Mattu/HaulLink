@@ -1,37 +1,51 @@
+"""Loads: post, browse, view.
+
+GET routes answer with a page for browsers and JSON for everyone else.
+POST /loads is JSON only; the browser form posts to /web/loads (app/web/pages.py).
+"""
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 
-from app.api.deps import Services, get_principal, get_services, require_shipper
-from app.api.schemas import NewLoadRequest, load_out
-from app.domains.enums import EquipmentType
+from app.api.deps import authenticated, require_shipper, service
+from app.api.schemas import NewLoadRequest
 from app.security.principal import Principal
-from app.services.load_service import LoadView
+from app.web.rendering import render, wants_html
 
 router = APIRouter(tags=["loads"])
 
 
 @router.post("/loads", status_code=201)
-def create_load(body: NewLoadRequest, shipper: Principal = Depends(require_shipper),
-                s: Services = Depends(get_services)):
-    load = s.loads.create_load(shipper, body.to_service())
-    return load_out(LoadView(load, full=True))
+def create_load(body: NewLoadRequest, user: Principal = Depends(require_shipper)):
+    """NewLoadRequest rejects unknown fields, so a client cannot send shipperId or status."""
+    return service.create_load(user, body.model_dump())
 
 
 @router.get("/loads")
-def list_open_loads(equipment_type: Optional[EquipmentType] = Query(default=None, alias="equipmentType"),
-                    limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0),
-                    actor: Principal = Depends(get_principal), s: Services = Depends(get_services)):
-    return [load_out(v) for v in s.loads.list_open_loads(actor, equipment_type, limit, offset)]
+def list_open_loads(request: Request,
+                    equipment_type: Optional[str] = Query(default=None, alias="equipmentType"),
+                    limit: int = Query(default=50, ge=1, le=100),
+                    offset: int = Query(default=0, ge=0),
+                    user: Principal = Depends(authenticated)):
+    loads = service.list_open_loads(user, equipment_type, limit, offset)
+    if wants_html(request):
+        return render(request, "loads.html", {"title": "Open loads", "loads": loads,
+                                              "equipment": equipment_type or ""})
+    return loads
 
 
 @router.get("/loads/{load_id}")
-def get_load(load_id: UUID, actor: Principal = Depends(get_principal), s: Services = Depends(get_services)):
-    return load_out(s.loads.get_load(actor, str(load_id)))
+def get_load(request: Request, load_id: UUID, user: Principal = Depends(authenticated)):
+    load = service.get_load(user, str(load_id))
+    if wants_html(request):
+        return render(request, "load_detail.html", {"title": load["title"], "load": load})
+    return load
 
 
 @router.get("/shippers/{shipper_id}/loads")
-def list_shipper_loads(shipper_id: UUID, actor: Principal = Depends(get_principal),
-                       s: Services = Depends(get_services)):
-    return [load_out(v) for v in s.loads.list_loads_for_shipper(actor, str(shipper_id))]
+def list_shipper_loads(request: Request, shipper_id: UUID, user: Principal = Depends(authenticated)):
+    loads = service.list_shipper_loads(user, str(shipper_id))       # 403 unless it is you
+    if wants_html(request):
+        return render(request, "shipper_loads.html", {"title": "My loads", "loads": loads})
+    return loads

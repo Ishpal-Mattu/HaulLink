@@ -1,0 +1,33 @@
+{% include "partials/_header.html" %}
+<div class="row justify-content-center">
+  <div class="col-md-6">
+    {% if not role %}
+      <h1 class="mb-3">Create an account</h1>
+      <p>Which kind of account do you need?</p>
+      <div class="d-grid gap-2">
+        <a href="/auth/register/shipper" class="btn btn-primary">I am a shipper: I post loads</a>
+        <a href="/auth/register/carrier" class="btn btn-secondary">I am a carrier: I haul loads</a>
+      </div>
+    {% else %}
+      <h1 class="mb-3">Create a {{ role }} account</h1>
+      <form action="/web/register/{{ role }}" method="post" class="border rounded bg-white p-4">
+        <div class="mb-3">
+          <label for="name" class="form-label">Name or company *</label>
+          <input type="text" class="form-control" id="name" name="name" maxlength="200" value="{{ form.name or '' }}" required>
+        </div>
+        <div class="mb-3">
+          <label for="email" class="form-label">Email *</label>
+          <input type="email" class="form-control" id="email" name="email" maxlength="320" value="{{ form.email or '' }}" required>
+        </div>
+        <div class="mb-3">
+          <label for="password" class="form-label">Password *</label>
+          <input type="password" class="form-control" id="password" name="password" minlength="8" maxlength="128" required>
+          <div class="form-text">8 to 128 characters.</div>
+        </div>
+        <button type="submit" class="btn btn-primary">Create account</button>
+        <a href="/auth/register" class="btn btn-link">Choose a different account type</a>
+      </form>
+    {% endif %}
+  </div>
+</div>
+{% include "partials/_footer.html" %}

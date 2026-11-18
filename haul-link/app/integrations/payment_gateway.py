@@ -1,8 +1,6 @@
 """Payment gateway port + a stub adapter (real Stripe / mock-escrow comes in Phase 3)."""
 from __future__ import annotations
 
-import threading
-import time
 from abc import ABC, abstractmethod
 
 from app.domains.errors import PaymentFailed
@@ -21,28 +19,23 @@ class PaymentGateway(ABC):
 
 
 class StubPaymentGateway(PaymentGateway):
-    """Always succeeds unless told otherwise. Thread-safe call log for tests."""
+    """Fake gateway: always succeeds unless told to fail (fail_next). Keeps a list of
+    holds in memory so you can see what happened."""
 
-    def __init__(self, fail_next: int = 0, delay_seconds: float = 0.0):
-        self._lock = threading.Lock()
+    def __init__(self, fail_next: int = 0):
         self.fail_next = fail_next
-        self.delay_seconds = delay_seconds
         self.holds: dict[str, Money] = {}
         self.released: list[str] = []
 
     def hold_funds(self, *, shipper_id, amount, reference):
-        if self.delay_seconds:
-            time.sleep(self.delay_seconds)
-        with self._lock:
-            if reference in self.holds:                 # idempotent on reference
-                return f"stub_{reference}"
-            if self.fail_next > 0:
-                self.fail_next -= 1
-                raise PaymentFailed()
-            self.holds[reference] = amount
+        if reference in self.holds:                 # same reference twice = same hold
+            return f"stub_{reference}"
+        if self.fail_next > 0:
+            self.fail_next -= 1
+            raise PaymentFailed()
+        self.holds[reference] = amount
         return f"stub_{reference}"
 
     def release_hold(self, *, reference):
-        with self._lock:
-            self.holds.pop(reference, None)
-            self.released.append(reference)
+        self.holds.pop(reference, None)
+        self.released.append(reference)

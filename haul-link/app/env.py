@@ -1,3 +1,4 @@
+"""Where Alembic (migrations/env.py) finds the database. Reads .env if there is one."""
 import os
 from pathlib import Path
 
@@ -9,4 +10,4 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(dotenv_path=PROJECT_ROOT / ".env")
 
 DATABASE_URL = os.getenv(
-    "DATABASE_URL", "postgresql+psycopg2://encore:encore@localhost:5432/encore")
+    "DATABASE_URL", "postgresql+psycopg://haullink:haullink@localhost:5432/haullink")

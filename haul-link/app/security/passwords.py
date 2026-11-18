@@ -2,6 +2,8 @@
 
 Only the hash is ever stored. Never log, return, or put passwords/hashes in JWTs.
 """
+from __future__ import annotations
+
 from pwdlib import PasswordHash
 
 from app.domains.errors import ValidationError
