@@ -136,8 +136,7 @@ class HaulLinkService:
         return [load_dto(load, full=True) for load in loads]
 
     # ================================================================= claims
-    def claim_load(self, user: Principal, load_id: str,
-                   idempotency_key: Optional[str] = None) -> tuple[dict, bool]:
+    def claim_load(self, user: Principal, load_id: str, idempotency_key: Optional[str] = None) -> tuple[dict, bool]:
         """Returns (claim, replayed). replayed=True means "same Idempotency-Key as before:
         here is the claim you already made" (the route then answers 200 instead of 201)."""
         user.require_role(Role.CARRIER)

@@ -36,5 +36,4 @@ app.include_router(claims.router)
 
 
 def create_default_app() -> FastAPI:
-    """Kept so the docker-compose command (uvicorn app.main:create_default_app --factory) still works."""
     return app

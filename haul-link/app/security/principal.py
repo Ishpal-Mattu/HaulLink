@@ -8,7 +8,7 @@ from app.domains.errors import NotOwner
 
 @dataclass(frozen=True)
 class Principal:
-    """The authenticated caller. Built ONLY from a verified JWT, never from request data."""
+    """The authenticated caller"""
     user_id: str
     role: Role
 

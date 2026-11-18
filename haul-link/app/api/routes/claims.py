@@ -22,6 +22,8 @@ def claim_load(request: Request, response: Response, load_id: UUID,
                user: Principal = Depends(require_carrier)):
     """Send the same Idempotency-Key again (a retry) and you get the same claim back
     with 200, instead of a second claim."""
+
+    
     claim, replayed = service.claim_load(user, str(load_id), idempotency_key)
     if wants_html(request):
         return redirect(f"/loads/{load_id}?notice=claimed")

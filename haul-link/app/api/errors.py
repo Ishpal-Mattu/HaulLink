@@ -1,4 +1,4 @@
-"""The one place where errors become HTTP responses, in the format the caller asked for.
+"""where errors become HTTP responses, in the format the caller asked for.
 
 JSON  -> {"error": {"code": ..., "message": ...}} with the matching status code
 HTML  -> the error page with the same status code (401 sends the browser to the login page)

@@ -1,8 +1,8 @@
-"""The shapes of the request bodies. FastAPI checks every request against them (422 if wrong).
+"""The shapes of the request bodies, The app checks every request against this.
 
-extra="forbid": unknown fields are refused, so a client cannot sneak in shipperId, status,
-fee, payout, ... (mass assignment). The JSON we send BACK is built in
-app/services/haul_link_service.py (load_dto / claim_dto)."""
+extra="forbid": unknown fields are refused
+
+The response JSON is built in haul_link_service (load_dt / claim_dto)"""
 from __future__ import annotations
 
 from datetime import datetime

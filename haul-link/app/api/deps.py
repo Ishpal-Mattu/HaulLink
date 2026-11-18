@@ -25,20 +25,17 @@ from app.security.principal import Principal
 from app.services.haul_link_service import HaulLinkService
 from app.web.rendering import AUTH_COOKIE
 
-# ------------------------------------------------------------------ the service
-# The engine keeps a pool of database connections. session_factory makes a new session
-# for every unit of work, so two requests never share one.
+
+# The engine keeps a pool of database connections, session_factory makes a new session
 engine = create_engine(settings.database_url, pool_pre_ping=True)
 session_factory = sessionmaker(bind=engine)
 service = HaulLinkService(session_factory, StubPaymentGateway(), settings.commission_bps)
 
-# Reads "Authorization: Bearer <token>". auto_error=False: we decide what happens if it is missing.
 bearer = HTTPBearer(auto_error=False)
-
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 
 
-# ---------------------------------------------------------------------- auth
+
 def _same_origin(request: Request) -> bool:
     """Browsers send cookies automatically, even when ANOTHER website makes the request
     (an attack called CSRF). Browsers also send an Origin header saying which site made
