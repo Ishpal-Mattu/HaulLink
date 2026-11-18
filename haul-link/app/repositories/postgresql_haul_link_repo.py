@@ -4,7 +4,9 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Generator, Optional
+from typing import cast
 
+from sqlalchemy.engine import CursorResult
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, sessionmaker
@@ -245,18 +247,12 @@ class PostgresqlHaulLinkRepo(HaulLinkRepository):
 
     def hold_if_open(self, load_id: str, carrier_id: str) -> bool:
         """Race guard #1. Exactly one concurrent caller sees rowcount == 1."""
-        try:
-            with self.transaction(), self._get_session() as session:
-                result = session.execute(
-                    update(LoadModel)
-                    .where(LoadModel.id == load_id, LoadModel.status == LoadStatus.OPEN.value)
-                    .values(status=LoadStatus.ON_HOLD.value, claimed_by_carrier_id=carrier_id))
-                session.flush()
-            return True
-        except SQLAlchemyError as e:
-            # Log the error for debugging purposes
-            print(f"Database error occurred: {e}")
-            return False
+        with self.transaction(), self._get_session() as session:
+            result = cast(CursorResult, session.execute(
+            update(LoadModel)
+                .where(LoadModel.id == load_id, LoadModel.status == LoadStatus.OPEN.value)
+                .values(status=LoadStatus.ON_HOLD.value, claimed_by_carrier_id=carrier_id)))
+            return result.rowcount == 1
 
         
     def transition_load_status(self, load_id: str, expected: LoadStatus, new: LoadStatus,
@@ -264,35 +260,28 @@ class PostgresqlHaulLinkRepo(HaulLinkRepository):
                                clear_carrier: bool = False) -> bool:
         """Compare-and-set on the load status (optionally on the holding carrier too)."""
         conditions = [LoadModel.id == load_id, LoadModel.status == expected.value]
+       
         if only_if_carrier is not None:
             conditions.append(LoadModel.claimed_by_carrier_id == only_if_carrier)
         values: dict = {"status": new.value}
+
         if clear_carrier:
             values["claimed_by_carrier_id"] = None
 
-        try:    
-            with self.transaction(), self._get_session() as session:
-                result = session.execute(update(LoadModel).where(*conditions).values(**values))
-            return True
-        except SQLAlchemyError as e:
-            # Log the error for debugging purposes
-            print(f"Database error occurred: {e}")
-            return False
+        with self.transaction(), self._get_session() as session:
+            result = cast(CursorResult, session.execute(
+                update(LoadModel).where(*conditions).values(**values)))
+            return result.rowcount == 1
 
     # In case error happens during a third party payment process, we need to release the hold on the load and make it available for other carriers to claim. 
     # This method will reopen loads that have been stuck in the "on_hold" status since before a specified cutoff time.
-    def release_stale_holds(self, cutoff: datetime) -> bool:
-        try:
-            with self.transaction(), self._get_session() as session:
-                result = session.execute(
-                    update(LoadModel)
-                    .where(LoadModel.status == LoadStatus.ON_HOLD.value, LoadModel.updated_at < cutoff)
-                    .values(status=LoadStatus.OPEN.value, claimed_by_carrier_id=None))
-            return True
-        except SQLAlchemyError as e:
-            # Log the error for debugging purposes
-            print(f"Database error occurred: {e}")
-            return False
+    def release_stale_holds(self, cutoff: datetime) -> int:
+        with self.transaction(), self._get_session() as session:
+            result = cast(CursorResult, session.execute(
+                update(LoadModel)
+                .where(LoadModel.status == LoadStatus.ON_HOLD.value, LoadModel.updated_at < cutoff)
+                .values(status=LoadStatus.OPEN.value, claimed_by_carrier_id=None)))
+            return result.rowcount
 
     def list_open_loads(self, equipment: Optional[EquipmentType] = None,
                         limit: int = 50, offset: int = 0) -> list[Load]:
