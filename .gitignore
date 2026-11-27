@@ -182,3 +182,6 @@ alembic/offline_output.sql
 docker-compose.yml
 docker-compose.override.yml
 haul-link/docker-compose.yml
+
+# prettier extension
+.prettierignore
