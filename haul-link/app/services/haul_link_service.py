@@ -1,4 +1,4 @@
-"""HaulLinkService: every use case of the app, in one place (like EncoreService in the course).
+"""HaulLinkService: every use case of the app, in one place
 
 The routes call these methods directly. Each method:
   1. checks WHO is asking (the `user` comes from the verified JWT),
@@ -35,7 +35,9 @@ from app.integrations.payment_gateway import PaymentGateway
 from app.repositories.postgresql_haul_link_repo import unit_of_work
 from app.security import auth
 from app.security.passwords import hash_password, verify_password
-from app.security.principal import Principal
+from app.security.principal import AuthUser
+
+from app.helpermethod import get_tz
 
 log = logging.getLogger(__name__)
 
@@ -77,7 +79,7 @@ class HaulLinkService:
         return auth.issue(credentials.user_id, credentials.role)
 
     # ================================================================== loads
-    def create_load(self, user: Principal, details: dict) -> dict:
+    def create_load(self, user: AuthUser, details: dict) -> dict:
         """`details` is the checked request body (NewLoadRequest.model_dump()).
         It has no shipper_id, status or fee: those are decided here, not by the client."""
         user.require_role(Role.SHIPPER)
@@ -104,7 +106,7 @@ class HaulLinkService:
             repo.save_load(load)
         return load_dto(load, full=True)
 
-    def list_open_loads(self, user: Principal, equipment_type: Optional[str] = None,
+    def list_open_loads(self, user: AuthUser, equipment_type: Optional[str] = None,
                         limit: int = 50, offset: int = 0) -> list[dict]:
         try:
             equipment = EquipmentType(equipment_type) if equipment_type else None
@@ -114,7 +116,7 @@ class HaulLinkService:
             loads = repo.list_open_loads(equipment, limit, offset)
         return [load_dto(load, full=False) for load in loads]
 
-    def get_load(self, user: Principal, load_id: str) -> dict:
+    def get_load(self, user: AuthUser, load_id: str) -> dict:
         """The shipper and the carrier on the load see everything. Anyone logged in sees
         OPEN loads in public form. For everyone else the load "does not exist" (404)."""
         with self.unit_of_work() as repo:
@@ -127,7 +129,7 @@ class HaulLinkService:
             return load_dto(load, full=False)
         raise LoadNotFound()
 
-    def list_shipper_loads(self, user: Principal, shipper_id: str) -> list[dict]:
+    def list_shipper_loads(self, user: AuthUser, shipper_id: str) -> list[dict]:
         user.require_role(Role.SHIPPER)
         if user.user_id != shipper_id:
             raise NotOwner()
@@ -136,7 +138,7 @@ class HaulLinkService:
         return [load_dto(load, full=True) for load in loads]
 
     # ================================================================= claims
-    def claim_load(self, user: Principal, load_id: str, idempotency_key: Optional[str] = None) -> tuple[dict, bool]:
+    def claim_load(self, user: AuthUser, load_id: str, idempotency_key: Optional[str] = None) -> tuple[dict, bool]:
         """Returns (claim, replayed). replayed=True means "same Idempotency-Key as before:
         here is the claim you already made" (the route then answers 200 instead of 201)."""
         user.require_role(Role.CARRIER)
@@ -196,7 +198,7 @@ class HaulLinkService:
             raise
         return claim_dto(claim, with_money=True), False
 
-    def get_claim(self, user: Principal, load_id: str) -> dict:
+    def get_claim(self, user: AuthUser, load_id: str) -> dict:
         with self.unit_of_work() as repo:
             load = repo.get_load(load_id)
             claim = repo.get_active_claim_for_load(load_id)
@@ -206,7 +208,7 @@ class HaulLinkService:
             raise ClaimNotFound()
         return claim_dto(claim, with_money=(user.role == Role.CARRIER))
 
-    def pick_up(self, user: Principal, load_id: str) -> dict:
+    def pick_up(self, user: AuthUser, load_id: str) -> dict:
         with self.unit_of_work() as repo:
             load = self._lock_load_for(repo, user, load_id)
             load.mark_picked_up(user.user_id)                    # domain rule check
@@ -214,7 +216,7 @@ class HaulLinkService:
                 raise InvalidStateTransition("Load state changed; please refresh.")
         return load_dto(load, full=True)
 
-    def deliver(self, user: Principal, load_id: str) -> dict:
+    def deliver(self, user: AuthUser, load_id: str) -> dict:
         with self.unit_of_work() as repo:
             load = self._lock_load_for(repo, user, load_id)
             claim = repo.get_active_claim_for_load(load_id)
@@ -229,7 +231,7 @@ class HaulLinkService:
             repo.credit_carrier_balance(claim.carrier_id, claim.revenue.payout)
         return load_dto(load, full=True)
 
-    def cancel(self, user: Principal, load_id: str) -> dict:
+    def cancel(self, user: AuthUser, load_id: str) -> dict:
         canceled_claim_id = None
         with self.unit_of_work() as repo:
             load = self._lock_load_for(repo, user, load_id)
@@ -247,7 +249,7 @@ class HaulLinkService:
             self._give_money_back(canceled_claim_id)             # after the commit
         return load_dto(load, full=True)
 
-    def list_carrier_claims(self, user: Principal, carrier_id: str) -> list[dict]:
+    def list_carrier_claims(self, user: AuthUser, carrier_id: str) -> list[dict]:
         user.require_role(Role.CARRIER)
         if user.user_id != carrier_id:
             raise NotOwner()
@@ -270,7 +272,7 @@ class HaulLinkService:
             raise ClaimNotFound()
         return claim_dto(claim, with_money=True)
 
-    def _lock_load_for(self, repo, user: Principal, load_id: str) -> Load:
+    def _lock_load_for(self, repo, user: AuthUser, load_id: str) -> Load:
         """Read the load with SELECT ... FOR UPDATE (locked until the commit).
         Outsiders get 404, so they cannot tell "missing" from "not yours"."""
         load = repo.get_load(load_id, for_update=True)
@@ -294,7 +296,7 @@ class HaulLinkService:
 
 
 # ============================================================ rules and DTOs
-def is_participant(user: Principal, load: Load) -> bool:
+def is_participant(user: AuthUser, load: Load) -> bool:
     """The shipper who owns the load, or the carrier who holds it."""
     if user.role == Role.SHIPPER:
         return load.shipper_id == user.user_id
@@ -309,10 +311,12 @@ def load_dto(load: Load, full: bool) -> dict:
         "weightKg": load.weight_kg, "equipmentType": load.equipment_needed.value,
         "palletCount": load.pallet_count, "status": load.status.value,
         "totalPrice": f"{load.price.amount:.2f}", "currency": load.price.currency,
-        "pickupWindow": {"start": load.pickup_window.start.isoformat(),
-                         "end": load.pickup_window.end.isoformat()},
-        "deliveryWindow": {"start": load.delivery_window.start.isoformat(),
-                           "end": load.delivery_window.end.isoformat()},
+        "pickupWindow": {"start": load.pickup_window.start.strftime("%Y-%m-%d, %I:%M %p"),
+                         "end": load.pickup_window.end.strftime("%Y-%m-%d, %I:%M %p"),
+                         "tz": get_tz(load.pickup_window.start)},
+        "deliveryWindow": {"start": load.delivery_window.start.strftime("%Y-%m-%d, %I:%M %p"),
+                           "end": load.delivery_window.end.strftime("%Y-%m-%d, %I:%M %p"),
+                           "tz": get_tz(load.delivery_window.start)},
         "createdAt": load.created_at.isoformat(),
     }
     if not full:
@@ -321,6 +325,7 @@ def load_dto(load: Load, full: bool) -> dict:
         dto["delivery"] = {"city": load.delivery.city, "region": load.delivery.region,
                            "country": load.delivery.country}
         return dto
+
 
     def place(stop: Location) -> dict:
         return {"address": stop.address, "city": stop.city, "region": stop.region,
@@ -331,7 +336,6 @@ def load_dto(load: Load, full: bool) -> dict:
                 "instructions": load.instructions,
                 "pickup": place(load.pickup), "delivery": place(load.delivery)})
     return dto
-
 
 def claim_dto(claim: Claim, with_money: bool) -> dict:
     """What the API sends back for a claim. The money is shown to the carrier only."""

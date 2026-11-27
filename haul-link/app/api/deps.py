@@ -1,12 +1,4 @@
 """The objects every route uses.
-
-service                 : the ONE HaulLinkService, created once when the app starts
-                          (like `service = EncoreService(...)` in the course's app.py).
-authenticated           : WHO is calling?   -> 401 if there is no valid token
-requires_role(role)     : may they do THIS? -> 403 if they have the wrong role
-
-authenticated() plays the part of the doorman decorator in the course JWT demo, and
-requires_role() the part of requires_scope().
 """
 from typing import Optional
 from urllib.parse import urlparse
@@ -20,8 +12,8 @@ from app.config import settings
 from app.domains.enums import Role
 from app.domains.errors import NotOwner, Unauthenticated
 from app.integrations.payment_gateway import StubPaymentGateway
-from app.security.auth import principal_from_token
-from app.security.principal import Principal
+from app.security.auth import auth_user_from_token
+from app.security.principal import AuthUser
 from app.services.haul_link_service import HaulLinkService
 from app.web.rendering import AUTH_COOKIE
 
@@ -45,19 +37,19 @@ def _same_origin(request: Request) -> bool:
 
 
 def authenticated(request: Request,
-                  credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer)) -> Principal:
+                  credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer)) -> AuthUser:
     """Find the caller's token, check it, and return who they are.
 
     API clients (curl, tests, Swagger) send:  Authorization: Bearer <token>
     Browsers send the same token in the HttpOnly login cookie.
     The user's id NEVER comes from the body, the query string, or the URL."""
     if credentials is not None:
-        return principal_from_token(credentials.credentials)
+        return auth_user_from_token(credentials.credentials)
 
     token = request.cookies.get(AUTH_COOKIE)
     if not token:
         raise Unauthenticated("Missing token. Log in first.")
-    user = principal_from_token(token)
+    user = auth_user_from_token(token)
     if request.method not in SAFE_METHODS and not _same_origin(request):
         raise NotOwner()
     return user
@@ -65,7 +57,7 @@ def authenticated(request: Request,
 
 def requires_role(role: Role):
     """Build a dependency that lets only one kind of user through (403 for the others)."""
-    def check(user: Principal = Depends(authenticated)) -> Principal:
+    def check(user: AuthUser = Depends(authenticated)) -> AuthUser:
         if user.role != role:
             raise NotOwner()
         return user

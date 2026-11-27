@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import Iterator, Optional
 from typing import cast
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.engine import CursorResult
 from sqlalchemy import delete, select, update
@@ -43,6 +44,15 @@ class DomainConv:
 
     @staticmethod
     def load_to_domain(m: LoadModel) -> Load:
+
+        pick_window = TimeWindow(start=m.pickup_window_start, end=m.pickup_window_end)
+        pick_window.start = pick_window.start.astimezone(ZoneInfo(m.pickup_window_tz))
+        pick_window.end = pick_window.end.astimezone(ZoneInfo(m.pickup_window_tz))
+
+        del_window = TimeWindow(start=m.delivery_window_start, end=m.delivery_window_end)
+        del_window.start = del_window.start.astimezone(ZoneInfo(m.delivery_window_tz))
+        del_window.end = del_window.end.astimezone(ZoneInfo(m.delivery_window_tz))
+
         return Load(
             id=m.id,
             shipper_id=m.shipper_id,
@@ -60,8 +70,8 @@ class DomainConv:
                 postal_code=m.delivery_postal_code, country=m.delivery_country,
                 contact=Contact(name=m.delivery_contact_name, phone=m.delivery_contact_phone),
             ),
-            pickup_window=TimeWindow(start=m.pickup_window_start, end=m.pickup_window_end),
-            delivery_window=TimeWindow(start=m.delivery_window_start, end=m.delivery_window_end),
+            pickup_window=pick_window,
+            delivery_window=del_window,
             price=Money(m.price, m.currency),
             status=LoadStatus(m.status),
             claimed_by_carrier_id=m.claimed_by_carrier_id,
@@ -91,6 +101,10 @@ class DomainConv:
 
 
 def _load_values(load: Load) -> dict:
+
+    pickup_tz = load.pickup_window.start.tzinfo
+    del_tz = load.delivery_window.start.tzinfo
+
     return dict(
         shipper_id=load.shipper_id,
         title=load.title,
@@ -121,6 +135,8 @@ def _load_values(load: Load) -> dict:
         claimed_by_carrier_id=load.claimed_by_carrier_id,
         pallet_count=load.pallet_count,
         instructions=load.instructions,
+        pickup_window_tz=pickup_tz.key if isinstance(pickup_tz, ZoneInfo) else "UTC",
+        delivery_window_tz=del_tz.key if isinstance(del_tz, ZoneInfo) else "UTC"
     )
 
 

@@ -16,7 +16,7 @@ from app.api.deps import require_shipper, service
 from app.api.schemas import NewLoadRequest, RegisterRequest
 from app.domains.enums import Role
 from app.domains.errors import EmailAlreadyRegistered, InvalidCredentials, ValidationError
-from app.security.principal import Principal
+from app.security.principal import AuthUser
 from app.web.rendering import (TIME_ZONES, redirect, render, set_login_cookie,
                                validation_messages, wants_html)
 
@@ -159,13 +159,13 @@ def _to_api_shape(f: LoadForm) -> dict:
 
 
 @router.get("/loads/new")
-def new_load_page(request: Request, user: Principal = Depends(require_shipper)):
+def new_load_page(request: Request, user: AuthUser = Depends(require_shipper)):
     return render(request, "load_new.html", {"title": "Post a load", "form": {}})
 
 
 @router.post("/web/loads")
 def new_load_form(request: Request, form: Annotated[LoadForm, Form()],
-                  user: Principal = Depends(require_shipper)):
+                  user: AuthUser = Depends(require_shipper)):
     errors: list[str] = []
     if form.detailsConfirmed != "true":
         errors.append("Please confirm that the shipment details are accurate.")

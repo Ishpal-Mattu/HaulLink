@@ -96,6 +96,7 @@ class LoadModel(Base):
     pickup_contact_phone: Mapped[str] = mapped_column(String(40))
     pickup_window_start: Mapped[datetime] = ts()
     pickup_window_end: Mapped[datetime] = ts()
+    pickup_window_tz: Mapped[str] = mapped_column(String(64), default="UTC")
 
     delivery_address: Mapped[str] = mapped_column(String(300))
     delivery_city: Mapped[str] = mapped_column(String(100))
@@ -106,6 +107,7 @@ class LoadModel(Base):
     delivery_contact_phone: Mapped[str] = mapped_column(String(40))
     delivery_window_start: Mapped[datetime] = ts()
     delivery_window_end: Mapped[datetime] = ts()
+    delivery_window_tz: Mapped[str] = mapped_column(String(64), default="UTC")
 
     price: Mapped[Decimal] = money(default=ZERO)
     currency: Mapped[str] = mapped_column(String(3))

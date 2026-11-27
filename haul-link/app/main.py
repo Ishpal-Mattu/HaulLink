@@ -1,13 +1,8 @@
 """HaulLink HTTP server: builds the FastAPI app and plugs in the routes.
 
 Run:   uvicorn app.main:app --reload
-Docs:  http://localhost:8000/docs   (Swagger UI: click "Authorize" and paste the accessToken)
-
-The service object the routes call lives in app/api/deps.py.
-
-Every GET route answers in two formats:
-  - HTML when a browser asks for it ("Accept: text/html"); the browser logs in with a cookie
-  - JSON otherwise (curl, tests, Swagger), or with ?format=json; logs in with a Bearer token
+OR
+Run: Docker compose up --build
 """
 import logging
 

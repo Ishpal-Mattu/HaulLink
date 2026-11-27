@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from app.domains.enums import Role
 from app.domains.errors import Unauthenticated
-from app.security.principal import Principal
+from app.security.principal import AuthUser
 
 ISSUER = "haullink"
 AUDIENCE = "haullink-api"
@@ -80,10 +80,10 @@ def verify(token: str) -> dict:
         options={"require": ["exp", "iat", "iss", "aud", "sub", "role"]})
 
 
-def principal_from_token(token: str) -> Principal:
-    """Who is calling? Built ONLY from a verified token, never from the request body."""
+def auth_user_from_token(token: str) -> AuthUser:
+    """Who is calling? Built only from a verified token, never from the request body."""
     try:
         claims = verify(token)
-        return Principal(user_id=claims["sub"], role=Role(claims["role"]))
+        return AuthUser(user_id=claims["sub"], role=Role(claims["role"]))
     except (jwt.InvalidTokenError, ValueError):
         raise Unauthenticated("Invalid or expired token.")

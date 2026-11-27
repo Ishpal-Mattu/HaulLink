@@ -7,12 +7,12 @@ from app.domains.errors import NotOwner
 
 
 @dataclass(frozen=True)
-class Principal:
+class AuthUser:
     """The authenticated caller"""
     user_id: str
     role: Role
 
-    def require_role(self, *roles: Role) -> "Principal":
+    def require_role(self, *roles: Role) -> "AuthUser":
         if self.role not in roles:
             raise NotOwner()
         return self

@@ -1,8 +1,6 @@
-{% include "partials/_header.html" %}
-{% set status = load.status %}
-{% set full = "shipperId" in load %}
-{% set is_shipper = user.role.value == "shipper" %}
-{% set is_carrier = user.role.value == "carrier" %}
+{% include "partials/_header.html" %} {% set status = load.status %} {% set full
+= "shipperId" in load %} {% set is_shipper = user.role.value == "shipper" %} {%
+set is_carrier = user.role.value == "carrier" %}
 
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h1>{{ load.title }}</h1>
@@ -16,30 +14,53 @@
       <div class="card-body">
         <p>{{ load.description }}</p>
         <dl class="row mb-0">
-          <dt class="col-sm-4">Equipment</dt><dd class="col-sm-8">{{ EQUIPMENT_LABELS.get(load.equipmentType) }}</dd>
-          <dt class="col-sm-4">Weight</dt><dd class="col-sm-8">{{ load.weightKg }} kg</dd>
-          {% if load.palletCount %}<dt class="col-sm-4">Pallets</dt><dd class="col-sm-8">{{ load.palletCount }}</dd>{% endif %}
-          <dt class="col-sm-4">Price</dt><dd class="col-sm-8">{{ load.totalPrice|money }} {{ load.currency }}</dd>
-          <dt class="col-sm-4">Posted</dt><dd class="col-sm-8">{{ load.createdAt|dt }}</dd>
+          <dt class="col-sm-4">Equipment</dt>
+          <dd class="col-sm-8">
+            {{ EQUIPMENT_LABELS.get(load.equipmentType) }}
+          </dd>
+          <dt class="col-sm-4">Weight</dt>
+          <dd class="col-sm-8">{{ load.weightKg }} kg</dd>
+          {% if load.palletCount %}
+          <dt class="col-sm-4">Pallets</dt>
+          <dd class="col-sm-8">{{ load.palletCount }}</dd>
+          {% endif %}
+          <dt class="col-sm-4">Price</dt>
+          <dd class="col-sm-8">
+            {{ load.totalPrice|money }} {{ load.currency }}
+          </dd>
+          <dt class="col-sm-4">Posted</dt>
+          <dd class="col-sm-8">{{ load.createdAt|dt }}</dd>
         </dl>
       </div>
     </div>
 
     <div class="row">
-      {% for label, stop, window in [("Pickup", load.pickup, load.pickupWindow), ("Delivery", load.delivery, load.deliveryWindow)] %}
+      {% for label, stop, window in [("Pickup", load.pickup, load.pickupWindow),
+      ("Delivery", load.delivery, load.deliveryWindow)] %}
       <div class="col-md-6">
         <div class="card mb-4">
           <div class="card-header">{{ label }}</div>
           <div class="card-body">
             {% if full %}
-              <p class="mb-1">{{ stop.address }}</p>
-              <p class="mb-1">{{ stop.city }}, {{ stop.region }} {{ stop.postalCode }}, {{ stop.country }}</p>
-              <p class="mb-1">Contact: {{ stop.contactName }}, {{ stop.contactPhone }}</p>
+            <p class="mb-1">{{ stop.address }}</p>
+            <p class="mb-1">
+              {{ stop.city }}, {{ stop.region }} {{ stop.postalCode }}, {{
+              stop.country }}
+            </p>
+            <p class="mb-1">
+              Contact: {{ stop.contactName }}, {{ stop.contactPhone }}
+            </p>
             {% else %}
-              <p class="mb-1">{{ stop.city }}, {{ stop.region }}, {{ stop.country }}</p>
-              <p class="text-muted small mb-1">The full address and contact are shown after you claim the load.</p>
+            <p class="mb-1">
+              {{ stop.city }}, {{ stop.region }}, {{ stop.country }}
+            </p>
+            <p class="text-muted small mb-1">
+              The full address and contact are shown after you claim the load.
+            </p>
             {% endif %}
-            <p class="mb-0">{{ window.start|dt }}<br>to {{ window.end|dt }}</p>
+            <p class="mb-0">
+              {{ window.start|dt }}<br />to {{ window.end|dt }} ({{ window.tz }})
+            </p>
           </div>
         </div>
       </div>
@@ -58,7 +79,9 @@
     {% if full and load.claimedByCarrierId %}
     <div class="card mb-4">
       <div class="card-header">Claim</div>
-      <div class="card-body">Claimed by carrier {{ load.claimedByCarrierId }}</div>
+      <div class="card-body">
+        Claimed by carrier {{ load.claimedByCarrierId }}
+      </div>
     </div>
     {% endif %}
 
@@ -66,30 +89,42 @@
       <div class="card-header">Actions</div>
       <div class="card-body d-grid gap-2">
         {% if status == "open" and is_carrier %}
-          <form action="/loads/{{ load.id }}/claims" method="post" class="d-grid">
-            <button type="submit" class="btn btn-success">Claim this load</button>
-          </form>
-        {% endif %}
-        {% if full and status == "claimed" %}
-          <form action="/loads/{{ load.id }}/claims/pickup" method="post" class="d-grid">
-            <button type="submit" class="btn btn-primary">Mark as picked up</button>
-          </form>
-        {% endif %}
-        {% if full and status == "picked_up" %}
-          <form action="/loads/{{ load.id }}/claims/deliver" method="post" class="d-grid">
-            <button type="submit" class="btn btn-primary">Mark as delivered</button>
-          </form>
-        {% endif %}
-        {% if full and (status == "claimed" or (status == "open" and is_shipper)) %}
-          <form action="/loads/{{ load.id }}/cancel" method="post" class="d-grid">
-            <button type="submit" class="btn btn-outline-danger">Cancel load</button>
-          </form>
-        {% endif %}
-        {% if status == "on_hold" %}
-          <p class="text-muted mb-0">The shipper's funds are being held. Refresh in a moment.</p>
-        {% endif %}
-        {% if status in ("delivered", "canceled") %}
-          <p class="text-muted mb-0">No further actions.</p>
+        <form action="/loads/{{ load.id }}/claims" method="post" class="d-grid">
+          <button type="submit" class="btn btn-success">Claim this load</button>
+        </form>
+        {% endif %} {% if full and status == "claimed" %}
+        <form
+          action="/loads/{{ load.id }}/claims/pickup"
+          method="post"
+          class="d-grid"
+        >
+          <button type="submit" class="btn btn-primary">
+            Mark as picked up
+          </button>
+        </form>
+        {% endif %} {% if full and status == "picked_up" %}
+        <form
+          action="/loads/{{ load.id }}/claims/deliver"
+          method="post"
+          class="d-grid"
+        >
+          <button type="submit" class="btn btn-primary">
+            Mark as delivered
+          </button>
+        </form>
+        {% endif %} {% if full and (status == "claimed" or (status == "open" and
+        is_shipper)) %}
+        <form action="/loads/{{ load.id }}/cancel" method="post" class="d-grid">
+          <button type="submit" class="btn btn-outline-danger">
+            Cancel load
+          </button>
+        </form>
+        {% endif %} {% if status == "on_hold" %}
+        <p class="text-muted mb-0">
+          The shipper's funds are being held. Refresh in a moment.
+        </p>
+        {% endif %} {% if status in ("delivered", "canceled") %}
+        <p class="text-muted mb-0">No further actions.</p>
         {% endif %}
         <a href="/loads" class="btn btn-link">Back to open loads</a>
       </div>

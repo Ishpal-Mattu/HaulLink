@@ -22,7 +22,7 @@ from pydantic import ValidationError as PydanticValidationError
 from app.config import settings
 from app.domains.enums import EquipmentType
 from app.domains.errors import Unauthenticated
-from app.security.auth import TOKEN_TTL_SECONDS, principal_from_token
+from app.security.auth import TOKEN_TTL_SECONDS, auth_user_from_token
 
 AUTH_COOKIE = "haullink_token"
 
@@ -62,11 +62,7 @@ NOTICES = {
 
 def _fmt_dt(value) -> str:
     """'2026-11-20T13:00:00+00:00' (how the service sends dates) -> '2026-11-20 13:00 UTC'."""
-    if not value:
-        return ""
-    if isinstance(value, str):
-        value = datetime.fromisoformat(value)
-    return value.astimezone(ZoneInfo("UTC")).strftime("%Y-%m-%d %H:%M UTC")
+    return value
 
 
 def _fmt_money(value) -> str:
@@ -99,7 +95,7 @@ def current_user(request: Request):
     if not token:
         return None
     try:
-        return principal_from_token(token)
+        return auth_user_from_token(token)
     except Unauthenticated:
         return None
 
