@@ -1,21 +1,26 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import datetime
-from typing import Iterator, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Generator, Iterator, Optional
 from typing import cast
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.engine import CursorResult
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.database.models import (
-    CarrierModel, ClaimModel, IdempotencyKeyModel, LoadModel, PaymentModel, ShipperModel,
+    CarrierModel, ClaimModel, EscrowLedgerModel, HaulLinkBankModel, IdempotencyKeyModel, LoadModel,
+    OutboxModel, PaymentModel, ShipperModel,
 )
-from app.domains.enums import ClaimStatus, EquipmentType, LoadStatus, PaymentStatus, Role
-from app.domains.models import Carrier, Claim, Contact, Load, Location, Payment, Shipper, TimeWindow
+from app.domains.enums import (
+    ClaimStatus, EquipmentType, LedgerEntryType, LoadStatus, OutboxEvent, PaymentStatus, Role,
+)
+from app.domains.models import (
+    Carrier, Claim, Contact, Load, Location, OutboxEntry, Payment, Shipper, TimeWindow,
+)
 from app.domains.money import Money, Revenue
 from app.repositories.haul_link_repo import Credentials, HaulLinkRepository
 
@@ -221,6 +226,7 @@ class PostgresqlHaulLinkRepo(HaulLinkRepository):
         PostgreSQL locks the row while it updates it. If 10 carriers send this at the
         same moment, the first one changes the row; the other 9 wait, then see that the
         status is no longer 'open', so they change 0 rows. Exactly one caller gets True."""
+        
         result = cast(CursorResult, self._session.execute(
             update(LoadModel)
             .where(LoadModel.id == load_id, LoadModel.status == LoadStatus.OPEN.value)
@@ -342,30 +348,81 @@ class PostgresqlHaulLinkRepo(HaulLinkRepository):
             .on_conflict_do_nothing(index_elements=["key", "carrier_id"]))
         return result.rowcount == 1
 
-    # ---- payments (TODO: Phase 3) -----------------------------------------
-    def get_payment(self, payment_id: str):
-        raise NotImplementedError
+    # ---- payments -------------------------------------------------------
+    def get_payment(self, payment_id: str, for_update: bool = False) -> Optional[Payment]:
+        row = self._session.get(PaymentModel, payment_id, with_for_update=for_update, populate_existing=for_update)
+        return DomainConv.payment_to_domain(row) if row else None
+
+    def get_payment_by_claim(self, claim_id: str) -> Optional[Payment]:
+        row = self._session.execute(
+            select(PaymentModel).where(PaymentModel.claim_id == claim_id)).scalars().first()
+        return DomainConv.payment_to_domain(row) if row else None
 
     def save_payment(self, payment: Payment):
-        raise NotImplementedError
+        self._session.add(PaymentModel(
+            id=payment.id, claim_id=payment.claim_id, amount=payment.amount.amount,
+            currency=payment.amount.currency, status=payment.status.value,
+            gateway_reference=payment.gateway_reference))
+        self._session.flush()
 
     def update_payment(self, payment_id: str, payment: Payment):
-        raise NotImplementedError
+        """Only the status and the gateway reference ever change."""
+        self._session.execute(
+            update(PaymentModel).where(PaymentModel.id == payment_id)
+            .values(status=payment.status.value, gateway_reference=payment.gateway_reference))
 
     def delete_payment(self, payment_id: str):
-        raise NotImplementedError
+        self._session.execute(delete(PaymentModel).where(PaymentModel.id == payment_id))
+
+    # ---- escrow ledger (append-only) -----------------------------------
+    def add_ledger_entry(self, payment: Payment, entry_type: LedgerEntryType, amount: Money):
+        self._session.add(EscrowLedgerModel(
+            claim_id=payment.claim_id, payment_id=payment.id, entry_type=entry_type.value,
+            amount=amount.amount, currency=amount.currency))
+
+    # ---- HaulLink bank ---------------------------------------------------
+    def credit_bank_balance(self, amount: Money) -> None:
+        """There is only one bank row (added by a migration)."""
+        self._session.execute(
+            update(HaulLinkBankModel).values(balance=HaulLinkBankModel.balance + amount.amount))
+
+    # ---- outbox ----------------------------------------------------------
+    def add_outbox_entry(self, event_type: OutboxEvent, payment_id: str, payload: dict):
+        self._session.add(OutboxModel(aggregate_id=payment_id, event_type=event_type.value, payload=payload))
+
+    def take_due_outbox_entries(self, limit: int = 10, lease_seconds: int = 60) -> list[OutboxEntry]:
+        """Take the entries that are due and mark them 'processing'"""
+        now = datetime.now(timezone.utc)
+        rows = self._session.execute(
+            select(OutboxModel)
+            .where(or_(OutboxModel.status == "pending", OutboxModel.status == "processing"),
+                   OutboxModel.next_attempt_at <= now)
+            .order_by(OutboxModel.id).limit(limit)
+            .with_for_update(skip_locked=True)).scalars().all()
+        for row in rows:
+            row.status = "processing"
+            row.next_attempt_at = now + timedelta(seconds=lease_seconds)
+        return [OutboxEntry(id=r.id, event_type=OutboxEvent(r.event_type), payment_id=r.aggregate_id,
+                            payload=r.payload, attempts=r.attempts) for r in rows]
+
+    def mark_outbox_done(self, entry_id: int):
+        self._session.execute(
+            update(OutboxModel).where(OutboxModel.id == entry_id)
+            .values(status="done", processed_at=datetime.now(timezone.utc)))
+
+    def record_outbox_failure(self, entry_id: int, error: str, retry_at: Optional[datetime]):
+        """retry_at=None means we gave up and the entry is 'dead' and is never retried."""
+        values: dict = {"attempts": OutboxModel.attempts + 1, "last_error": error[:500]}
+        if retry_at is None:
+            values.update(status="dead", processed_at=datetime.now(timezone.utc))
+        else:
+            values.update(status="pending", next_attempt_at=retry_at)
+        self._session.execute(update(OutboxModel).where(OutboxModel.id == entry_id).values(**values))
 
 
 @contextmanager
-def unit_of_work(session_factory: sessionmaker) -> Iterator[PostgresqlHaulLinkRepo]:
-    """One database transaction (same idea as _UnitOfWork in the course's storage.py).
-
-        with unit_of_work(session_factory) as repo:
-            load = repo.get_load(load_id, for_update=True)
-            ...
-        # leaving the block normally -> COMMIT;  an exception -> ROLLBACK
-
-    Every request gets its own session this way, so two requests never share one.
+def unit_of_work(session_factory: sessionmaker) -> Generator[PostgresqlHaulLinkRepo]:
+    """One database transaction.
     """
     session = session_factory()
     try:
