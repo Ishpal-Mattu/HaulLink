@@ -42,3 +42,17 @@ class PaymentStatus(str, Enum):
 class Currency(str, Enum):
     CAD = "CAD"
     USD = "USD"
+
+
+class OutboxEvent(str, Enum):
+    HOLD_FUNDS = "hold_funds"          # on claim
+    CAPTURE_FUNDS = "capture_funds"    # on delivery
+    RELEASE_HOLD = "release_hold"      # on cancel
+
+
+class LedgerEntryType(str, Enum):
+    AUTHORIZE = "authorize"            # shipper's funds held
+    CAPTURE = "capture"                # shipper's funds taken
+    FEE = "fee"                        # HaulLink's commission
+    PAYOUT = "payout"                  # carrier's payout
+    REFUND = "refund"                  # hold released back to the shipper

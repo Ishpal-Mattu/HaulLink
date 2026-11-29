@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
-from app.domains.enums import ClaimStatus, EquipmentType, LoadStatus, PaymentStatus
+from app.domains.enums import ClaimStatus, EquipmentType, LoadStatus, OutboxEvent, PaymentStatus
 from app.domains.errors import InvalidStateTransition, NotOwner, ValidationError
 from app.domains.money import Money, Revenue, split_commission, DEFAULT_COMMISSION_BPS
 
@@ -196,3 +196,13 @@ class Payment:
         self.status = new_status
         if reference:
             self.gateway_reference = reference
+
+
+@dataclass
+class OutboxEntry:
+    """A request to the payment gateway. Used by the outbox worker"""
+    id: int
+    event_type: OutboxEvent
+    payment_id: str
+    payload: dict
+    attempts: int = 0

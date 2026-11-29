@@ -1,8 +1,4 @@
 """HaulLink HTTP server: builds the FastAPI app and plugs in the routes.
-
-Run:   uvicorn app.main:app --reload
-OR
-Run: Docker compose up --build
 """
 import logging
 

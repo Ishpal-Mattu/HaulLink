@@ -3,9 +3,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
 
-from app.domains.enums import EquipmentType, LoadStatus, Role
+from app.domains.enums import EquipmentType, LedgerEntryType, LoadStatus, OutboxEvent, Role
 from app.domains.money import Money
-from app.domains.models import Load, Shipper, Carrier, Payment, Claim
+from app.domains.models import Load, Shipper, Carrier, Payment, Claim, OutboxEntry
 
 
 @dataclass(frozen=True)
@@ -125,10 +125,12 @@ class IdempotencyKeyRepository(ABC):
         """Insert-if-absent. Returns False if the (key, carrier) already existed."""
 
 
-# Will implement in Phase 3
 class PaymentRepository(ABC):
     @abstractmethod
-    def get_payment(self, payment_id: str): ...
+    def get_payment(self, payment_id: str, for_update: bool = False) -> Optional[Payment]: ...
+
+    @abstractmethod
+    def get_payment_by_claim(self, claim_id: str) -> Optional[Payment]: ...
 
     @abstractmethod
     def save_payment(self, payment: Payment): ...
@@ -139,8 +141,29 @@ class PaymentRepository(ABC):
     @abstractmethod
     def delete_payment(self, payment_id: str): ...
 
+    @abstractmethod
+    def add_ledger_entry(self, payment: Payment, entry_type: LedgerEntryType, amount: Money): ...
+
+    @abstractmethod
+    def credit_bank_balance(self, amount: Money) -> None: ...
+
+
+class OutboxRepository(ABC):
+    @abstractmethod
+    def add_outbox_entry(self, event_type: OutboxEvent, payment_id: str, payload: dict): ...
+
+    @abstractmethod
+    def take_due_outbox_entries(self, limit: int = 10, lease_seconds: int = 60) -> list[OutboxEntry]: ...
+
+    @abstractmethod
+    def mark_outbox_done(self, entry_id: int): ...
+
+    @abstractmethod
+    def record_outbox_failure(self, entry_id: int, error: str, retry_at: Optional[datetime]): ...
+
 
 class HaulLinkRepository(ClaimRepository, LoadRepository, CarrierRepository, ShipperRepository,
-                         CredentialsRepository, IdempotencyKeyRepository, PaymentRepository, ABC):
+                         CredentialsRepository, IdempotencyKeyRepository, PaymentRepository,
+                         OutboxRepository, ABC):
     """Everything the service needs from storage. The service only knows this list of
     methods, not that the data lives in PostgreSQL."""
