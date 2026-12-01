@@ -100,6 +100,12 @@ class Load:
     def is_shipper(self, shipper_id: str) -> bool:
         return self.shipper_id == shipper_id
 
+    def is_carrier(self, carrier_id:str) -> bool:
+        return self.claimed_by_carrier_id == carrier_id
+
+    def is_participant(self, user_id:str) -> bool:
+        return (self.is_carrier(user_id) or self.is_shipper(user_id))
+
     def mark_claimed(self, carrier_id: str) -> None:
         """In-memory rule. The database enforces the real race guard in the
         repository: hold_if_open() / transition_load_status()."""

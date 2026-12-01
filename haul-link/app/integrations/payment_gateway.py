@@ -1,7 +1,12 @@
-"""Payment gateway port + a stub adapter (real Stripe / mock-escrow comes in Phase 3)."""
+"""Payment gateway
+Only the outbox worker (app/services/outbox_worker.py) talks to a gateway.
+Every call gets an idempotency key, so a retry never holds or captures money twice.
+"""
 from __future__ import annotations
 
+import uuid
 from abc import ABC, abstractmethod
+from decimal import Decimal
 
 from app.domains.errors import PaymentFailed
 from app.domains.money import Money
@@ -9,33 +14,38 @@ from app.domains.money import Money
 
 class PaymentGateway(ABC):
     @abstractmethod
-    def hold_funds(self, *, shipper_id: str, amount: Money, reference: str) -> str:
-        """Place a hold on the shipper's funds. `reference` is an idempotency
-        key (we pass the claim id). Returns a gateway reference or raises PaymentFailed."""
+    def hold_funds(self, *, shipper_id: str, amount: Money, idempotency_key: str) -> str:
+        """Hold the shipper's money without taking it yet. Returns the gateway's reference
+        for this hold. Raises PaymentFailed if the payment is declined."""
 
     @abstractmethod
-    def release_hold(self, *, reference: str) -> None:
-        """Release a previous hold. Must be safe to call twice."""
+    def capture_funds(self, *, reference: str, idempotency_key: str) -> None:
+        """Take the money that was held."""
+
+    @abstractmethod
+    def release_hold(self, *, reference: str, idempotency_key: str) -> None:
+        """Cancel the hold and give the money back to the shipper."""
 
 
 class StubPaymentGateway(PaymentGateway):
-    """Fake gateway: always succeeds unless told to fail (fail_next). Keeps a list of
-    holds in memory so you can see what happened."""
+    """Fake payment gateway (should get replaced by a Stripe payment gateway)"""
 
-    def __init__(self, fail_next: int = 0):
-        self.fail_next = fail_next
-        self.holds: dict[str, Money] = {}
-        self.released: list[str] = []
+    CARD_LIMIT = Decimal("50000.00")
 
-    def hold_funds(self, *, shipper_id, amount, reference):
-        if reference in self.holds:                 # same reference twice = same hold
-            return f"stub_{reference}"
-        if self.fail_next > 0:
-            self.fail_next -= 1
-            raise PaymentFailed()
-        self.holds[reference] = amount
-        return f"stub_{reference}"
+    def __init__(self):
+        self.references: dict[str, str] = {}      # idempotency key -> reference
 
-    def release_hold(self, *, reference):
-        self.holds.pop(reference, None)
-        self.released.append(reference)
+    def hold_funds(self, *, shipper_id, amount, idempotency_key):
+        if idempotency_key in self.references:
+            return self.references[idempotency_key]
+        if amount.amount > self.CARD_LIMIT:
+            raise PaymentFailed("The shipper's card was declined.")
+        reference = f"stub_{uuid.uuid4().hex[:12]}"
+        self.references[idempotency_key] = reference
+        return reference
+
+    def capture_funds(self, *, reference, idempotency_key):
+        pass
+
+    def release_hold(self, *, reference, idempotency_key):
+        pass

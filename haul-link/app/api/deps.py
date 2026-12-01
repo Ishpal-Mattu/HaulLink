@@ -11,38 +11,29 @@ from sqlalchemy.orm import sessionmaker
 from app.config import settings
 from app.domains.enums import Role
 from app.domains.errors import NotOwner, Unauthenticated
-from app.integrations.payment_gateway import StubPaymentGateway
 from app.security.auth import auth_user_from_token
 from app.security.principal import AuthUser
 from app.services.haul_link_service import HaulLinkService
 from app.web.rendering import AUTH_COOKIE
 
 
-# The engine keeps a pool of database connections, session_factory makes a new session
 engine = create_engine(settings.database_url, pool_pre_ping=True)
 session_factory = sessionmaker(bind=engine)
-service = HaulLinkService(session_factory, StubPaymentGateway(), settings.commission_bps)
+service = HaulLinkService(session_factory, settings.commission_bps)
 
 bearer = HTTPBearer(auto_error=False)
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 
 
-
 def _same_origin(request: Request) -> bool:
-    """Browsers send cookies automatically, even when ANOTHER website makes the request
-    (an attack called CSRF). Browsers also send an Origin header saying which site made
-    the request, so we refuse changes that come from another site."""
+    """refuse changes that come from another sites"""
     origin = request.headers.get("origin")
     return origin is None or urlparse(origin).netloc == request.headers.get("host")
 
 
 def authenticated(request: Request,
                   credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer)) -> AuthUser:
-    """Find the caller's token, check it, and return who they are.
-
-    API clients (curl, tests, Swagger) send:  Authorization: Bearer <token>
-    Browsers send the same token in the HttpOnly login cookie.
-    The user's id NEVER comes from the body, the query string, or the URL."""
+    """Find the caller's token, check it, and return who they are."""
     if credentials is not None:
         return auth_user_from_token(credentials.credentials)
 
@@ -56,7 +47,7 @@ def authenticated(request: Request,
 
 
 def requires_role(role: Role):
-    """Build a dependency that lets only one kind of user through (403 for the others)."""
+    """Check that lets only one kind of user through (403 for the others)."""
     def check(user: AuthUser = Depends(authenticated)) -> AuthUser:
         if user.role != role:
             raise NotOwner()

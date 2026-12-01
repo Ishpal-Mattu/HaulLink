@@ -1,37 +1,17 @@
-"""HaulLinkService: every use case of the app, in one place
-
-The routes call these methods directly. Each method:
-  1. checks WHO is asking (the `user` comes from the verified JWT),
-  2. opens a unit of work (one database transaction) and does the work,
-  3. returns plain dictionaries, ready to be sent as JSON.
-
-Race-condition rules used below
-1. A load leaves OPEN only through repo.hold_if_open(): one conditional UPDATE, so
-   exactly one carrier can win. Everyone else gets 409.
-2. Every later status change is a compare-and-set (repo.transition_load_status):
-   "change it to X only if it is still Y". The loser gets 409 and changes nothing.
-3. The payment call happens OUTSIDE any database transaction, so no row stays locked
-   while we wait on the network.
-4. If the server crashes while a load is ON_HOLD, it stays on hold. Reopening such loads
-   (repo.release_stale_holds) comes in a later stage of the project.
-"""
 from __future__ import annotations
 
 import hashlib
-import logging
 import uuid
 from typing import Optional
 
 from sqlalchemy.orm import sessionmaker
 
-from app.domains.enums import ClaimStatus, Currency, EquipmentType, LoadStatus, Role
+from app.domains.enums import Currency, EquipmentType, LoadStatus, OutboxEvent, Role
 from app.domains.errors import (ClaimNotFound, EmailAlreadyRegistered, IdempotencyConflict,
                                 InvalidCredentials, InvalidStateTransition, LoadAlreadyClaimed,
-                                LoadNotFound, NotOwner, PaymentFailed, Unauthenticated,
-                                ValidationError)
-from app.domains.models import Carrier, Claim, Contact, Load, Location, Shipper, TimeWindow
+                                LoadNotFound, NotOwner, Unauthenticated, ValidationError)
+from app.domains.models import Carrier, Claim, Contact, Load, Location, Payment, Shipper, TimeWindow
 from app.domains.money import Money
-from app.integrations.payment_gateway import PaymentGateway
 from app.repositories.postgresql_haul_link_repo import unit_of_work
 from app.security import auth
 from app.security.passwords import hash_password, verify_password
@@ -39,20 +19,17 @@ from app.security.principal import AuthUser
 
 from app.helpermethod import get_tz
 
-log = logging.getLogger(__name__)
-
 
 class HaulLinkService:
-    def __init__(self, session_factory: sessionmaker, gateway: PaymentGateway, commission_bps: int):
+    def __init__(self, session_factory: sessionmaker, commission_bps: int):
         self.session_factory = session_factory
-        self.gateway = gateway
         self.commission_bps = commission_bps
 
     def unit_of_work(self):
         """`with self.unit_of_work() as repo:` = one transaction (commit at the end)."""
         return unit_of_work(self.session_factory)
 
-    # =============================================================== accounts
+    # ========================== accounts ===================================== 
     def register(self, role: Role, name: str, email: str, password: str) -> dict:
         email = email.strip().lower()
         name = name.strip()
@@ -78,10 +55,10 @@ class HaulLinkService:
             raise InvalidCredentials()      # same error for unknown email and wrong password
         return auth.issue(credentials.user_id, credentials.role)
 
-    # ================================================================== loads
+    # ============================= loads ===================================== 
     def create_load(self, user: AuthUser, details: dict) -> dict:
-        """`details` is the checked request body (NewLoadRequest.model_dump()).
-        It has no shipper_id, status or fee: those are decided here, not by the client."""
+        """`details` is the checked request body.
+        shipper_id, status and fee is decided here"""
         user.require_role(Role.SHIPPER)
 
         def location(place: dict) -> Location:
@@ -91,7 +68,7 @@ class HaulLinkService:
 
         load = Load(
             id=str(uuid.uuid4()),
-            shipper_id=user.user_id,                     # from the token, never from the body
+            shipper_id=user.user_id,
             title=details["title"], description=details["description"],
             weight_kg=details["weight_kg"], equipment_needed=EquipmentType(details["equipment_type"]),
             pickup=location(details["pickup"]), delivery=location(details["delivery"]),
@@ -123,7 +100,7 @@ class HaulLinkService:
             load = repo.get_load(load_id)
         if load is None:
             raise LoadNotFound()
-        if is_participant(user, load):
+        if load.is_participant(user.user_id):
             return load_dto(load, full=True)
         if load.is_open:
             return load_dto(load, full=False)
@@ -137,10 +114,9 @@ class HaulLinkService:
             loads = repo.list_loads_by_shipper(shipper_id)
         return [load_dto(load, full=True) for load in loads]
 
-    # ================================================================= claims
+    # ============================= claims ==================================== 
     def claim_load(self, user: AuthUser, load_id: str, idempotency_key: Optional[str] = None) -> tuple[dict, bool]:
-        """Returns (claim, replayed). replayed=True means "same Idempotency-Key as before:
-        here is the claim you already made" (the route then answers 200 instead of 201)."""
+        """Returns (claim, replayed). replayed=True."""
         user.require_role(Role.CARRIER)
         carrier_id = user.user_id
         if idempotency_key is not None and not 1 <= len(idempotency_key) <= 100:
@@ -152,57 +128,43 @@ class HaulLinkService:
             if earlier_claim:
                 return earlier_claim, True
 
-        # Step 1: put the load ON HOLD. Exactly one carrier wins (rule 1).
+        # hold the load, save the claim and its payment, and ask the
+        # worker to hold the shipper's funds. The load stays ON_HOLD until the worker
+        # hears back from the gateway (then CLAIMED, or OPEN again if the hold fails).
+
         with self.unit_of_work() as repo:
             if repo.get_carrier(carrier_id) is None:
                 raise Unauthenticated("Unknown account.")
-            load = repo.get_load(load_id)
+            load = repo.get_load(load_id, True)
             if load is None:
                 raise LoadNotFound()
             won = repo.hold_if_open(load_id, carrier_id)
+            if won:
+                claim = Claim(id=str(uuid.uuid4()), load_id=load_id, carrier_id=carrier_id,
+                              revenue=load.split(self.commission_bps))
+                payment = Payment(id=str(uuid.uuid4()), claim_id=claim.id, amount=load.price)
+                repo.save_claim(claim)
+                repo.save_payment(payment)
+                repo.add_outbox_entry(OutboxEvent.HOLD_FUNDS, payment.id, {
+                    "payment_id": payment.id, "claim_id": claim.id, "load_id": load_id,
+                    "carrier_id": carrier_id, "shipper_id": load.shipper_id,
+                    "amount": str(load.price.amount), "currency": load.price.currency})
+                if idempotency_key:
+                    repo.save_idempotency_key(idempotency_key, carrier_id, request_hash,
+                                              201, {"claim_id": claim.id})
         if not won:
             if idempotency_key:        # maybe our own duplicate request won a moment ago
                 earlier_claim = self._find_earlier_claim(carrier_id, idempotency_key, request_hash)
                 if earlier_claim:
                     return earlier_claim, True
             raise LoadAlreadyClaimed(load_id)
-
-        claim = Claim(id=str(uuid.uuid4()), load_id=load_id, carrier_id=carrier_id,
-                      revenue=load.split(self.commission_bps))
-
-        # Step 2: hold the shipper's money, outside any transaction (rule 3).
-        try:
-            self.gateway.hold_funds(shipper_id=load.shipper_id, amount=load.price, reference=claim.id)
-        except Exception:
-            log.exception("payment gateway could not hold funds (claim %s)", claim.id)
-            claim.status = ClaimStatus.PAYMENT_FAILED
-            with self.unit_of_work() as repo:            # undo the hold, keep a record
-                repo.transition_load_status(load_id, LoadStatus.ON_HOLD, LoadStatus.OPEN,
-                                            only_if_carrier=carrier_id, clear_carrier=True)
-                repo.save_claim(claim)
-            raise PaymentFailed()
-
-        # Step 3: ON_HOLD -> CLAIMED, only if it is still OUR hold (rule 2).
-        try:
-            with self.unit_of_work() as repo:
-                if not repo.transition_load_status(load_id, LoadStatus.ON_HOLD, LoadStatus.CLAIMED,
-                                                   only_if_carrier=carrier_id):
-                    raise LoadAlreadyClaimed(load_id)
-                repo.save_claim(claim)
-                if idempotency_key:
-                    repo.save_idempotency_key(idempotency_key, carrier_id, request_hash,
-                                              201, {"claim_id": claim.id})
-        except Exception:
-            self._give_money_back(claim.id)
-            self._reopen_load(load_id, carrier_id)
-            raise
         return claim_dto(claim, with_money=True), False
 
     def get_claim(self, user: AuthUser, load_id: str) -> dict:
         with self.unit_of_work() as repo:
             load = repo.get_load(load_id)
             claim = repo.get_active_claim_for_load(load_id)
-        if load is None or not is_participant(user, load):
+        if load is None or not load.is_participant(user.user_id):
             raise LoadNotFound()
         if claim is None:
             raise ClaimNotFound()
@@ -210,7 +172,7 @@ class HaulLinkService:
 
     def pick_up(self, user: AuthUser, load_id: str) -> dict:
         with self.unit_of_work() as repo:
-            load = self._lock_load_for(repo, user, load_id)
+            load = self._get_load_for(repo, user, load_id)
             load.mark_picked_up(user.user_id)                    # domain rule check
             if not repo.transition_load_status(load_id, LoadStatus.CLAIMED, LoadStatus.PICKED_UP):
                 raise InvalidStateTransition("Load state changed; please refresh.")
@@ -218,7 +180,7 @@ class HaulLinkService:
 
     def deliver(self, user: AuthUser, load_id: str) -> dict:
         with self.unit_of_work() as repo:
-            load = self._lock_load_for(repo, user, load_id)
+            load = self._get_load_for(repo, user, load_id)
             claim = repo.get_active_claim_for_load(load_id)
             if claim is None or claim.carrier_id != load.claimed_by_carrier_id:
                 raise InvalidStateTransition("This load has no active claim.")
@@ -228,13 +190,18 @@ class HaulLinkService:
             claim.complete()
             repo.update_claim(claim.id, claim)
             # Only the request that won the compare-and-set gets here: paid exactly once.
-            repo.credit_carrier_balance(claim.carrier_id, claim.revenue.payout)
+            # The worker captures the money, then pays the carrier and HaulLink.
+            payment = repo.get_payment_by_claim(claim.id)
+            repo.add_outbox_entry(OutboxEvent.CAPTURE_FUNDS, payment.id, {
+                "payment_id": payment.id, "claim_id": claim.id, "carrier_id": claim.carrier_id,
+                "gateway_reference": payment.gateway_reference,
+                "amount": str(claim.revenue.total.amount), "fee": str(claim.revenue.fee.amount),
+                "payout": str(claim.revenue.payout.amount), "currency": claim.revenue.total.currency})
         return load_dto(load, full=True)
 
     def cancel(self, user: AuthUser, load_id: str) -> dict:
-        canceled_claim_id = None
         with self.unit_of_work() as repo:
-            load = self._lock_load_for(repo, user, load_id)
+            load = self._get_load_for(repo, user, load_id)
             previous_status = load.status
             load.cancel(user.user_id)                            # who may cancel, and when
             if not repo.transition_load_status(load_id, previous_status, LoadStatus.CANCELED):
@@ -244,9 +211,11 @@ class HaulLinkService:
                 if claim is not None:
                     claim.cancel_claim()
                     repo.update_claim(claim.id, claim)
-                    canceled_claim_id = claim.id
-        if canceled_claim_id:
-            self._give_money_back(canceled_claim_id)             # after the commit
+                    payment = repo.get_payment_by_claim(claim.id)
+                    if(payment):
+                        repo.add_outbox_entry(OutboxEvent.RELEASE_HOLD, payment.id, {
+                            "payment_id": payment.id, "claim_id": claim.id,
+                            "gateway_reference": payment.gateway_reference})
         return load_dto(load, full=True)
 
     def list_carrier_claims(self, user: AuthUser, carrier_id: str) -> list[dict]:
@@ -257,7 +226,7 @@ class HaulLinkService:
             claims = repo.list_claims_by_carrier(carrier_id)
         return [claim_dto(claim, with_money=True) for claim in claims]
 
-    # ======================================================== small helpers
+    # ======================== small helpers ================================ 
     def _find_earlier_claim(self, carrier_id: str, key: str, request_hash: str) -> Optional[dict]:
         """Idempotency: was this exact request already done by this carrier?"""
         with self.unit_of_work() as repo:
@@ -272,36 +241,15 @@ class HaulLinkService:
             raise ClaimNotFound()
         return claim_dto(claim, with_money=True)
 
-    def _lock_load_for(self, repo, user: AuthUser, load_id: str) -> Load:
-        """Read the load with SELECT ... FOR UPDATE (locked until the commit).
-        Outsiders get 404, so they cannot tell "missing" from "not yours"."""
-        load = repo.get_load(load_id, for_update=True)
-        if load is None or not is_participant(user, load):
+    def _get_load_for(self, repo, user: AuthUser, load_id: str, with_for_update = True) -> Load:
+        """Read the load with SELECT ... FOR UPDATE by default"""
+        load = repo.get_load(load_id, for_update=with_for_update)
+        if load is None or not load.is_participant(user.user_id):
             raise LoadNotFound()
         return load
 
-    def _give_money_back(self, claim_id: str) -> None:
-        try:
-            self.gateway.release_hold(reference=claim_id)
-        except Exception:
-            log.exception("could not release the payment hold for claim %s", claim_id)
 
-    def _reopen_load(self, load_id: str, carrier_id: str) -> None:
-        try:
-            with self.unit_of_work() as repo:
-                repo.transition_load_status(load_id, LoadStatus.ON_HOLD, LoadStatus.OPEN,
-                                            only_if_carrier=carrier_id, clear_carrier=True)
-        except Exception:
-            log.exception("could not reopen load %s; it stays on hold", load_id)
-
-
-# ============================================================ rules and DTOs
-def is_participant(user: AuthUser, load: Load) -> bool:
-    """The shipper who owns the load, or the carrier who holds it."""
-    if user.role == Role.SHIPPER:
-        return load.shipper_id == user.user_id
-    return load.claimed_by_carrier_id == user.user_id
-
+# ===================== Data Transfer Objects (DTO) ======================================= 
 
 def load_dto(load: Load, full: bool) -> dict:
     """What the API sends back for a load. full=False is the public listing:

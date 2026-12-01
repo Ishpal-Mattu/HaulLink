@@ -13,6 +13,7 @@ class Settings:
     database_url: str
     commission_bps: int = 1250       # 12.5% in basis points (1 bp = 0.01%)
     cookie_secure: bool = False      # true only when the site runs on https://
+    stripe_secret_key: Optional[str] = None
 
     @staticmethod
     def from_env() -> "Settings":

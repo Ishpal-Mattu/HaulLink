@@ -53,7 +53,7 @@ NOTICES = {
     "logged_in": "You are logged in.",
     "logged_out": "You are logged out.",
     "created": "Your load was posted.",
-    "claimed": "Load claimed. The shipper's funds are held for this load.",
+    "claimed": "Load claimed. We are holding the shipper's funds now; refresh in a moment.",
     "picked_up": "Load marked as picked up.",
     "delivered": "Load marked as delivered.",
     "canceled": "Load canceled.",
