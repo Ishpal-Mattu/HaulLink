@@ -70,6 +70,7 @@
 
 <h1 class="mb-4">Post a Load</h1>
 <form action="/web/loads" method="post">
+  <input type="hidden" name="idempotencyKey">
   <fieldset class="border rounded bg-white p-4 mb-4">
     <legend class="float-none w-auto px-2 fs-5">Cargo Details</legend>
     <div class="mb-3">

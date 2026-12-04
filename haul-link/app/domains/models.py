@@ -1,7 +1,3 @@
-"""Core domain entities. Pure Python: no FastAPI, SQL, or Stripe imports.
-
-Credentials (password hashes) are intentionally NOT part of these entities.
-"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -9,7 +5,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
-from app.domains.enums import ClaimStatus, EquipmentType, LoadStatus, OutboxEvent, PaymentStatus
+from app.domains.enums import ClaimStatus, EquipmentType, LoadStatus, OutboxEntryType, PaymentStatus
 from app.domains.errors import InvalidStateTransition, NotOwner, ValidationError
 from app.domains.money import Money, Revenue, split_commission, DEFAULT_COMMISSION_BPS
 
@@ -51,6 +47,8 @@ class Shipper:
     id: str
     name: str
     email: str
+    stripe_customer_id: Optional[str] = None
+    stripe_payment_method_id: Optional[str] = None     # the saved card that gets charged on claim
 
 
 @dataclass
@@ -58,7 +56,8 @@ class Carrier:
     id: str
     name: str
     email: str
-    balance: Money = field(default_factory=lambda: Money(Decimal("0.00"), "CAD"))
+    stripe_account_id: Optional[str] = None             # the connected account that gets the payouts
+    stripe_onboarded: bool = False                      # True once Stripe lets it receive transfers
 
 
 @dataclass
@@ -203,12 +202,44 @@ class Payment:
         if reference:
             self.gateway_reference = reference
 
+@dataclass
+class OutboxPayload:
+    """What the worker needs to call the payment gateway for one claim."""
+    payment_id: str
+    claim_id: str
+    load_id: str
+    shipper_id: str
+    carrier_id: str
+    amount: Decimal
+    fee: Decimal
+    payout: Decimal
+    currency: str
+    gateway_reference: Optional[str] = None
+
+    @classmethod
+    def for_claim(cls, load: Load, claim: Claim, payment: Payment) -> OutboxPayload:
+        return cls(payment_id=payment.id, claim_id=claim.id, load_id=load.id,
+                   shipper_id=load.shipper_id, carrier_id=claim.carrier_id,
+                   amount=claim.revenue.total.amount, fee=claim.revenue.fee.amount,
+                   payout=claim.revenue.payout.amount, currency=claim.revenue.total.currency,
+                   gateway_reference=payment.gateway_reference)
+
+    def to_json(self) -> dict:
+        """JSON has no Decimal type, so money is saved as text ("600.00")."""
+        return {**self.__dict__, "amount": str(self.amount), "fee": str(self.fee),
+                "payout": str(self.payout)}
+
+    @classmethod
+    def from_json(cls, data: dict) -> OutboxPayload:
+        return cls(**{**data, "amount": Decimal(data["amount"]), "fee": Decimal(data["fee"]),
+                      "payout": Decimal(data["payout"])})
+
 
 @dataclass
 class OutboxEntry:
     """A request to the payment gateway. Used by the outbox worker"""
     id: int
-    event_type: OutboxEvent
+    entry_type: OutboxEntryType
     payment_id: str
-    payload: dict
+    payload: OutboxPayload
     attempts: int = 0

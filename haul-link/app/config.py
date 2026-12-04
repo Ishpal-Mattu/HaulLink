@@ -1,6 +1,7 @@
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional
 
 from dotenv import load_dotenv
 
@@ -21,6 +22,7 @@ class Settings:
             database_url=os.environ["DATABASE_URL"],
             commission_bps=int(os.getenv("COMMISSION_BPS", "1250")),
             cookie_secure=os.getenv("COOKIE_SECURE", "false").lower() == "true",
+            stripe_secret_key=os.getenv("STRIPE_SECRET_KEY"),
         )
 
 

@@ -80,7 +80,7 @@ def register_form(request: Request, role: Role, name: Annotated[str, Form()] = "
 
     try:
         body = RegisterRequest(name=name, email=email, password=password)   # same rules as the API
-        service.register(role, body.name, body.email, body.password)
+        account = service.register(role, body.name, body.email, body.password)
     except PydanticValidationError as exc:
         return page_with_errors(validation_messages(exc), 422)
     except EmailAlreadyRegistered:
@@ -89,6 +89,8 @@ def register_form(request: Request, role: Role, name: Annotated[str, Form()] = "
         return page_with_errors([exc.message], 422)
 
     token = service.login(body.email, body.password)          # log the new user straight in
+    if role == Role.CARRIER:
+        return set_login_cookie(redirect(f"/carriers/{account['id']}/onboarding"), token)   # payout setup
     return set_login_cookie(redirect("/loads?notice=registered"), token)
 
 
@@ -125,6 +127,7 @@ class LoadForm(BaseModel):
     deliveryWindowStart: str = ""
     deliveryWindowEnd: str = ""
     deliveryTimeZone: str = ""
+    idempotencyKey: str = ""
 
 
 def _to_api_shape(f: LoadForm) -> dict:
@@ -174,7 +177,7 @@ def new_load_form(request: Request, form: Annotated[LoadForm, Form()],
     if not errors:
         try:
             body = NewLoadRequest.model_validate(_to_api_shape(form))     # same rules as the API
-            load = service.create_load(user, body.model_dump())
+            load, _ = service.create_load(user, body.model_dump(), form.idempotencyKey)
             return redirect(f"/loads/{load['id']}?notice=created")
         except PydanticValidationError as exc:
             errors = validation_messages(exc)

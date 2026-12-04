@@ -11,7 +11,7 @@ from enum import Enum
 from typing import Optional
 
 from sqlalchemy import (
-    BigInteger, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer,
+    BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer,
     Numeric, String, Text, func, text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -41,22 +41,14 @@ def sql_in(enum_cls: type[Enum], exclude: tuple = ()) -> str:
     return ",".join(f"'{m.value}'" for m in enum_cls if m not in exclude)
 
 
-class HaulLinkBankModel(Base):
-    __tablename__ = "haul_link_bank"
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), **ID_PK_DATA)
-    name: Mapped[str] = mapped_column(String(200))
-    account_number: Mapped[str] = mapped_column(String(20))
-    routing_number: Mapped[str] = mapped_column(String(9))
-    balance: Mapped[Decimal] = money(default=ZERO, server_default="0")
-    created_at: Mapped[datetime] = ts(server_default=func.now())
-
-
 class ShipperModel(Base):
     __tablename__ = "shippers"
     id: Mapped[str] = mapped_column(UUID(as_uuid=False), **ID_PK_DATA)
     name: Mapped[str] = mapped_column(String(200))
     email: Mapped[str] = mapped_column(String(320), unique=True)
     password_hash: Mapped[str] = mapped_column(String(255))
+    stripe_customer_id: Mapped[Optional[str]] = mapped_column(String(255))
+    stripe_payment_method_id: Mapped[Optional[str]] = mapped_column(String(255))
     created_at: Mapped[datetime] = ts(server_default=func.now())
 
 
@@ -66,12 +58,9 @@ class CarrierModel(Base):
     name: Mapped[str] = mapped_column(String(200))
     email: Mapped[str] = mapped_column(String(320), unique=True)
     password_hash: Mapped[str] = mapped_column(String(255))
-    balance: Mapped[Decimal] = money(default=ZERO, server_default="0")
+    stripe_account_id: Mapped[Optional[str]] = mapped_column(String(255))
+    stripe_onboarded: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     created_at: Mapped[datetime] = ts(server_default=func.now())
-
-    __table_args__ = (
-        CheckConstraint("balance >= 0", name="balance_nonnegative"),
-    )
 
 
 class LoadModel(Base):
@@ -223,10 +212,10 @@ class OutboxModel(Base):
 
 
 class IdempotencyKeyModel(Base):
-    """Scoped per carrier: the same key string from two carriers never collides."""
+    """Scoped per user (shipper or carrier): the same key string from two users never collides."""
     __tablename__ = "idempotency_keys"
     key: Mapped[str] = mapped_column(String(100), primary_key=True)
-    carrier_id: Mapped[str] = mapped_column(ForeignKey("carriers.id"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True)
     request_hash: Mapped[str] = mapped_column(String(64))
     response_status: Mapped[Optional[int]] = mapped_column(Integer)
     response_body: Mapped[Optional[dict]] = mapped_column(JSONB)

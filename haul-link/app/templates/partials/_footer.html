@@ -1,4 +1,22 @@
 </main>
 <footer class="container text-muted small mb-4">HaulLink - SOEN 387</footer>
+<script>
+  // Show every <time class="local-time"> in this browser's time zone (see _local_time in rendering.py)
+  var zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  var format = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "2-digit", day: "2-digit",
+                                                  hour: "2-digit", minute: "2-digit", hour12: true });
+  document.querySelectorAll("time.local-time").forEach(function (element) {
+    var part = {};
+    format.formatToParts(new Date(element.dateTime)).forEach(function (p) { part[p.type] = p.value; });
+    element.textContent = part.year + "-" + part.month + "-" + part.day + ", " + part.hour + ":" +
+                          part.minute + " " + part.dayPeriod.toUpperCase() + " (" + zone + ")";
+  });
+
+  // Give every form a new idempotency key when the page opens. Clicking the button twice
+  // sends the same key, so the server does the action only once.
+  document.querySelectorAll("input[name=idempotencyKey]").forEach(function (input) {
+    input.value = crypto.randomUUID();
+  });
+</script>
 </body>
 </html>

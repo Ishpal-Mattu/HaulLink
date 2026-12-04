@@ -3,9 +3,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
 
-from app.domains.enums import EquipmentType, LedgerEntryType, LoadStatus, OutboxEvent, Role
+from app.domains.enums import EquipmentType, LedgerEntryType, LoadStatus, OutboxEntryType, Role
 from app.domains.money import Money
-from app.domains.models import Load, Shipper, Carrier, Payment, Claim, OutboxEntry
+from app.domains.models import Load, Shipper, Carrier, Payment, Claim, OutboxEntry, OutboxPayload
 
 
 @dataclass(frozen=True)
@@ -89,10 +89,6 @@ class CarrierRepository(ABC):
     @abstractmethod
     def delete_carrier(self, carrier_id: str): ...
 
-    @abstractmethod
-    def credit_carrier_balance(self, carrier_id: str, amount: Money) -> None:
-        """Atomic `balance = balance + amount` (no read-modify-write)."""
-
 
 class ShipperRepository(ABC):
     @abstractmethod
@@ -115,14 +111,14 @@ class CredentialsRepository(ABC):
 
 class IdempotencyKeyRepository(ABC):
     @abstractmethod
-    def get_idempotency_key(self, key: str, carrier_id: str,
+    def get_idempotency_key(self, key: str, user_id: str,
                             with_for_update: bool = False) -> Optional[tuple[str, dict]]:
         """Returns (request_hash, {"status": int, "body": dict}) or None."""
 
     @abstractmethod
-    def save_idempotency_key(self, key: str, carrier_id: str, request_hash: str,
+    def save_idempotency_key(self, key: str, user_id: str, request_hash: str,
                              status: int, body: dict) -> bool:
-        """Insert-if-absent. Returns False if the (key, carrier) already existed."""
+        """Insert-if-absent. Returns True on success, returns False if the (key, user) already existed."""
 
 
 class PaymentRepository(ABC):
@@ -144,13 +140,10 @@ class PaymentRepository(ABC):
     @abstractmethod
     def add_ledger_entry(self, payment: Payment, entry_type: LedgerEntryType, amount: Money): ...
 
-    @abstractmethod
-    def credit_bank_balance(self, amount: Money) -> None: ...
-
 
 class OutboxRepository(ABC):
     @abstractmethod
-    def add_outbox_entry(self, event_type: OutboxEvent, payment_id: str, payload: dict): ...
+    def add_outbox_entry(self, entry_type: OutboxEntryType, payment_id: str, payload: OutboxPayload): ...
 
     @abstractmethod
     def take_due_outbox_entries(self, limit: int = 10, lease_seconds: int = 60) -> list[OutboxEntry]: ...

@@ -44,7 +44,7 @@ class Currency(str, Enum):
     USD = "USD"
 
 
-class OutboxEvent(str, Enum):
+class OutboxEntryType(str, Enum):
     HOLD_FUNDS = "hold_funds"          # on claim
     CAPTURE_FUNDS = "capture_funds"    # on delivery
     RELEASE_HOLD = "release_hold"      # on cancel

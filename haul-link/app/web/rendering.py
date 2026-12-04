@@ -8,7 +8,7 @@ How the format is chosen (content negotiation)
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup
 from pydantic import ValidationError as PydanticValidationError
 
 from app.config import settings
@@ -57,12 +58,22 @@ NOTICES = {
     "picked_up": "Load marked as picked up.",
     "delivered": "Load marked as delivered.",
     "canceled": "Load canceled.",
+    "onboarded": "Your payout account is ready. You can claim loads now.",
+    "onboarding_unfinished": "Your payout account is not ready yet. Click \"Set up payouts\" to finish.",
 }
 
 
 def _fmt_dt(value) -> str:
     """'2026-11-20T13:00:00+00:00' (how the service sends dates) -> '2026-11-20 13:00 UTC'."""
     return value
+
+
+def _local_time(value: str) -> Markup:
+    """A time shown in the user's own time zone, like '2026-11-20, 08:00 AM (America/Toronto)'.
+    The script in _footer.html rewrites it in the browser; without JavaScript it stays in UTC."""
+    utc = datetime.fromisoformat(value).astimezone(timezone.utc)
+    return Markup(f'<time class="local-time" datetime="{utc.isoformat()}">'
+                  f'{utc.strftime("%Y-%m-%d, %I:%M %p")} (UTC)</time>')
 
 
 def _fmt_money(value) -> str:
@@ -72,6 +83,7 @@ def _fmt_money(value) -> str:
 
 templates.env.filters["dt"] = _fmt_dt
 templates.env.filters["money"] = _fmt_money
+templates.env.filters["local_time"] = _local_time
 templates.env.globals.update(EQUIPMENT_LABELS=EQUIPMENT_LABELS, STATUS_BADGES=STATUS_BADGES,
                              TIME_ZONES=TIME_ZONES)
 

@@ -12,14 +12,14 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.database.models import (
-    CarrierModel, ClaimModel, EscrowLedgerModel, HaulLinkBankModel, IdempotencyKeyModel, LoadModel,
+    CarrierModel, ClaimModel, EscrowLedgerModel, IdempotencyKeyModel, LoadModel,
     OutboxModel, PaymentModel, ShipperModel,
 )
 from app.domains.enums import (
-    ClaimStatus, EquipmentType, LedgerEntryType, LoadStatus, OutboxEvent, PaymentStatus, Role,
+    ClaimStatus, EquipmentType, LedgerEntryType, LoadStatus, OutboxEntryType, PaymentStatus, Role,
 )
 from app.domains.models import (
-    Carrier, Claim, Contact, Load, Location, OutboxEntry, Payment, Shipper, TimeWindow,
+    Carrier, Claim, Contact, Load, Location, OutboxEntry, OutboxPayload, Payment, Shipper, TimeWindow,
 )
 from app.domains.money import Money, Revenue
 from app.repositories.haul_link_repo import Credentials, HaulLinkRepository
@@ -87,11 +87,13 @@ class DomainConv:
 
     @staticmethod
     def carrier_to_domain(m: CarrierModel) -> Carrier:
-        return Carrier(id=m.id, name=m.name, email=m.email, balance=Money(m.balance, "CAD"))
+        return Carrier(id=m.id, name=m.name, email=m.email, stripe_account_id=m.stripe_account_id,
+                       stripe_onboarded=m.stripe_onboarded)
 
     @staticmethod
     def shipper_to_domain(m: ShipperModel) -> Shipper:
-        return Shipper(id=m.id, name=m.name, email=m.email)
+        return Shipper(id=m.id, name=m.name, email=m.email, stripe_customer_id=m.stripe_customer_id,
+                       stripe_payment_method_id=m.stripe_payment_method_id)
 
     @staticmethod
     def payment_to_domain(m: PaymentModel) -> Payment:
@@ -280,23 +282,18 @@ class PostgresqlHaulLinkRepo(HaulLinkRepository):
 
     def save_carrier(self, carrier: Carrier, password_hash: str):
         self._session.add(CarrierModel(
-            id=carrier.id, name=carrier.name, email=carrier.email,
-            password_hash=password_hash, balance=carrier.balance.amount))
+            id=carrier.id, name=carrier.name, email=carrier.email, password_hash=password_hash,
+            stripe_account_id=carrier.stripe_account_id, stripe_onboarded=carrier.stripe_onboarded))
         self._session.flush()
 
     def update_carrier(self, carrier_id: str, carrier: Carrier):
-        """Profile fields only. Balance changes go through credit_carrier_balance()."""
         self._session.execute(
             update(CarrierModel).where(CarrierModel.id == carrier_id)
-            .values(name=carrier.name, email=carrier.email))
+            .values(name=carrier.name, email=carrier.email, stripe_account_id=carrier.stripe_account_id,
+                    stripe_onboarded=carrier.stripe_onboarded))
 
     def delete_carrier(self, carrier_id: str):
         self._session.execute(delete(CarrierModel).where(CarrierModel.id == carrier_id))
-
-    def credit_carrier_balance(self, carrier_id: str, amount: Money) -> None:
-        self._session.execute(
-            update(CarrierModel).where(CarrierModel.id == carrier_id)
-            .values(balance=CarrierModel.balance + amount.amount))
 
     # ---- shippers -----------------------------------------------------
     def get_shipper(self, shipper_id: str, for_update: bool = False) -> Optional[Shipper]:
@@ -305,7 +302,9 @@ class PostgresqlHaulLinkRepo(HaulLinkRepository):
 
     def save_shipper(self, shipper: Shipper, password_hash: str):
         self._session.add(ShipperModel(
-            id=shipper.id, name=shipper.name, email=shipper.email, password_hash=password_hash))
+            id=shipper.id, name=shipper.name, email=shipper.email, password_hash=password_hash,
+            stripe_customer_id=shipper.stripe_customer_id,
+            stripe_payment_method_id=shipper.stripe_payment_method_id))
         self._session.flush()
 
     def update_shipper(self, shipper_id: str, shipper: Shipper):
@@ -331,22 +330,23 @@ class PostgresqlHaulLinkRepo(HaulLinkRepository):
         return None
 
     # ---- idempotency keys ----------------------------------------------
-    def get_idempotency_key(self, key: str, carrier_id: str,
+    def get_idempotency_key(self, key: str, user_id: str,
                             with_for_update: bool = False) -> Optional[tuple[str, dict]]:
-        row = self._session.get(IdempotencyKeyModel, (key, carrier_id),
+        row = self._session.get(IdempotencyKeyModel, (key, user_id),
                           with_for_update=with_for_update)
         if row is None:
             return None
         return row.request_hash, {"status": row.response_status, "body": row.response_body}
 
-    def save_idempotency_key(self, key: str, carrier_id: str, request_hash: str,
+    def save_idempotency_key(self, key: str, user_id: str, request_hash: str,
                              status: int, body: dict) -> bool:
         result = self._session.execute(
             pg_insert(IdempotencyKeyModel)
-            .values(key=key, carrier_id=carrier_id, request_hash=request_hash,
+            .values(key=key, user_id=user_id, request_hash=request_hash,
                     response_status=status, response_body=body)
-            .on_conflict_do_nothing(index_elements=["key", "carrier_id"]))
-        return result.rowcount == 1
+            .on_conflict_do_nothing(index_elements=["key", "user_id"])
+            .returning(IdempotencyKeyModel.key))
+        return result.first() is not None          # no row back = the key was already there
 
     # ---- payments -------------------------------------------------------
     def get_payment(self, payment_id: str, for_update: bool = False) -> Optional[Payment]:
@@ -380,15 +380,9 @@ class PostgresqlHaulLinkRepo(HaulLinkRepository):
             claim_id=payment.claim_id, payment_id=payment.id, entry_type=entry_type.value,
             amount=amount.amount, currency=amount.currency))
 
-    # ---- HaulLink bank ---------------------------------------------------
-    def credit_bank_balance(self, amount: Money) -> None:
-        """There is only one bank row (added by a migration)."""
-        self._session.execute(
-            update(HaulLinkBankModel).values(balance=HaulLinkBankModel.balance + amount.amount))
-
     # ---- outbox ----------------------------------------------------------
-    def add_outbox_entry(self, event_type: OutboxEvent, payment_id: str, payload: dict):
-        self._session.add(OutboxModel(aggregate_id=payment_id, event_type=event_type.value, payload=payload))
+    def add_outbox_entry(self, entry_type: OutboxEntryType, payment_id: str, payload: OutboxPayload):
+        self._session.add(OutboxModel(aggregate_id=payment_id, event_type=entry_type.value, payload=payload.to_json()))
 
     def take_due_outbox_entries(self, limit: int = 10, lease_seconds: int = 60) -> list[OutboxEntry]:
         """Take the entries that are due and mark them 'processing'"""
@@ -402,8 +396,8 @@ class PostgresqlHaulLinkRepo(HaulLinkRepository):
         for row in rows:
             row.status = "processing"
             row.next_attempt_at = now + timedelta(seconds=lease_seconds)
-        return [OutboxEntry(id=r.id, event_type=OutboxEvent(r.event_type), payment_id=r.aggregate_id,
-                            payload=r.payload, attempts=r.attempts) for r in rows]
+        return [OutboxEntry(id=r.id, entry_type=OutboxEntryType(r.event_type), payment_id=r.aggregate_id,
+                            payload=OutboxPayload.from_json(r.payload), attempts=r.attempts) for r in rows]
 
     def mark_outbox_done(self, entry_id: int):
         self._session.execute(

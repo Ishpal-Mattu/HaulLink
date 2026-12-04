@@ -11,6 +11,7 @@ from sqlalchemy.orm import sessionmaker
 from app.config import settings
 from app.domains.enums import Role
 from app.domains.errors import NotOwner, Unauthenticated
+from app.integrations.payment_gateway import make_payment_gateway
 from app.security.auth import auth_user_from_token
 from app.security.principal import AuthUser
 from app.services.haul_link_service import HaulLinkService
@@ -19,7 +20,7 @@ from app.web.rendering import AUTH_COOKIE
 
 engine = create_engine(settings.database_url, pool_pre_ping=True)
 session_factory = sessionmaker(bind=engine)
-service = HaulLinkService(session_factory, settings.commission_bps)
+service = HaulLinkService(session_factory, settings.commission_bps, make_payment_gateway())
 
 bearer = HTTPBearer(auto_error=False)
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")

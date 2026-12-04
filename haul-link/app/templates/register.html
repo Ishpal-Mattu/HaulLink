@@ -24,6 +24,11 @@
           <input type="password" class="form-control" id="password" name="password" minlength="8" maxlength="128" required>
           <div class="form-text">8 to 128 characters.</div>
         </div>
+        {% if role == "shipper" %}
+          <p class="form-text">Test mode: Stripe's test Visa card is saved to your account, so no real card is needed.</p>
+        {% else %}
+          <p class="form-text">Next, Stripe asks for your payout details. You can claim loads once that is done.</p>
+        {% endif %}
         <button type="submit" class="btn btn-primary">Create account</button>
         <a href="/auth/register" class="btn btn-link">Choose a different account type</a>
       </form>

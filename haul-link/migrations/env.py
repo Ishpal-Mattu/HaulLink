@@ -6,7 +6,7 @@ from sqlalchemy import pool
 
 from alembic import context
 
-from app.database.models import Base, HaulLinkBankModel, ShipperModel, CarrierModel, LoadModel, ClaimModel, IdempotencyKeyModel, PaymentModel, EscrowLedgerModel, OutboxModel
+from app.database.models import Base, ShipperModel, CarrierModel, LoadModel, ClaimModel, IdempotencyKeyModel, PaymentModel, EscrowLedgerModel, OutboxModel
 from app.env import DATABASE_URL
 
 # this is the Alembic Config object, which provides

@@ -78,3 +78,10 @@ class PaymentFailed(DomainError):
     def __init__(self, message: str | None = None):
         super().__init__(message or "We could not hold the shipper's funds for this load. "
                                     "The load is open again; please try again.")
+
+
+class OnboardingRequired(DomainError):
+    code = "ONBOARDING_REQUIRED"       # -> 403, the carrier has not finished the payout setup
+
+    def __init__(self):
+        super().__init__("Finish setting up your payout account before claiming loads.")

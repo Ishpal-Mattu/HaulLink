@@ -6,7 +6,7 @@ POST /loads is JSON only; the browser form posts to /web/loads (app/web/pages.py
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
 from app.api.deps import authenticated, require_shipper, service
 from app.api.schemas import NewLoadRequest
@@ -17,9 +17,15 @@ router = APIRouter(tags=["loads"])
 
 
 @router.post("/loads", status_code=201)
-def create_load(body: NewLoadRequest, user: AuthUser = Depends(require_shipper)):
-    """NewLoadRequest rejects unknown fields, so a client cannot send shipperId or status."""
-    return service.create_load(user, body.model_dump())
+def create_load(body: NewLoadRequest, response: Response,
+                idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+                user: AuthUser = Depends(require_shipper)):
+    """NewLoadRequest rejects unknown fields, so a client cannot send shipperId or status.
+    Send the same Idempotency-Key again (a retry) and you get the same load back with 200."""
+    load, replayed = service.create_load(user, body.model_dump(), idempotency_key)
+    if replayed:
+        response.status_code = 200
+    return load
 
 
 @router.get("/loads")
