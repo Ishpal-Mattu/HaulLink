@@ -64,8 +64,8 @@ NOTICES = {
 
 
 def _fmt_dt(value) -> str:
-    """'2026-11-20T13:00:00+00:00' (how the service sends dates) -> '2026-11-20 13:00 UTC'."""
-    return value
+    """'2026-11-20T08:00:00-05:00' (how the service sends dates) -> '2026-11-20, 08:00 AM'."""
+    return datetime.fromisoformat(value).strftime("%Y-%m-%d, %I:%M %p")
 
 
 def _local_time(value: str) -> Markup:
