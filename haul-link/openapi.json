@@ -1,0 +1,1532 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "HaulLink",
+    "description": "\nShippers post loads at a fixed price, carriers claim them (first one wins), and HaulLink\nholds the shipper's money and pays the carrier on delivery, minus its fee.\n\n- **Log in** with `POST /auth/login`, then send `Authorization: Bearer <accessToken>` on every call.\n- **Errors** all look like `{\"error\": {\"code\": \"LOAD_ALREADY_CLAIMED\", \"message\": \"...\"}}`.\n  Check the `code`, not the message.\n- **Idempotency-Key** is required on `POST /loads`, `/claims`, `/claims/pickup` and `/claims/deliver`.\n  Send the same key again to retry safely: you get the first answer back instead of a second action.\n- Browsers get HTML pages from the same routes. Everyone else gets JSON.\n",
+    "version": "0.2.0"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": ["meta"],
+        "summary": "Health",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HealthResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/register/{role}": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Register",
+        "description": "The role comes from the URL the caller chose, never from the request body.",
+        "operationId": "register_auth_register__role__post",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Role" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RegisterRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RegisterResponse" }
+              }
+            }
+          },
+          "409": {
+            "description": "LOAD_ALREADY_CLAIMED, INVALID_STATE_TRANSITION, EMAIL_ALREADY_REGISTERED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR, IDEMPOTENCY_KEY_REUSED. A body that does not match the schema gets FastAPI's {\"detail\": [...]} list instead.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    { "$ref": "#/components/schemas/ErrorResponse" },
+                    { "$ref": "#/components/schemas/SchemaErrorResponse" }
+                  ],
+                  "title": "Response 422 Register Auth Register  Role  Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Login",
+        "operationId": "login_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LoginRequest" }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TokenResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (no token, or a bad or expired one), INVALID_CREDENTIALS",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Logout",
+        "description": "A Bearer token cannot be \"turned off\" by the server: a JSON client logs out by\nthrowing its token away. A browser logs out by having its cookie deleted.",
+        "operationId": "logout_auth_logout_post",
+        "responses": { "204": { "description": "Successful Response" } }
+      }
+    },
+    "/loads": {
+      "post": {
+        "tags": ["loads"],
+        "summary": "Create Load",
+        "description": "NewLoadRequest rejects unknown fields, so a client cannot send shipperId or status.\nSend the same Idempotency-Key again (a retry) and you get the same load back with 200.",
+        "operationId": "create_load_loads_post",
+        "security": [{ "HTTPBearer": [] }],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "description": "Any unique string, for example a UUID."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/NewLoadRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/FullLoad" }
+              }
+            }
+          },
+          "200": {
+            "description": "Same Idempotency-Key sent again: the first answer",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/FullLoad" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (no token, or a bad or expired one), INVALID_CREDENTIALS",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN (wrong role, or not your account), ONBOARDING_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR, IDEMPOTENCY_KEY_REUSED. A body that does not match the schema gets FastAPI's {\"detail\": [...]} list instead.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    { "$ref": "#/components/schemas/ErrorResponse" },
+                    { "$ref": "#/components/schemas/SchemaErrorResponse" }
+                  ],
+                  "title": "Response 422 Create Load Loads Post"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": ["loads"],
+        "summary": "List Open Loads",
+        "operationId": "list_open_loads_loads_get",
+        "security": [{ "HTTPBearer": [] }],
+        "parameters": [
+          {
+            "name": "equipmentType",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [{ "type": "string" }, { "type": "null" }],
+              "title": "Equipmenttype"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/PublicLoad" },
+                  "title": "Response 200 List Open Loads Loads Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (no token, or a bad or expired one), INVALID_CREDENTIALS",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR, IDEMPOTENCY_KEY_REUSED. A body that does not match the schema gets FastAPI's {\"detail\": [...]} list instead.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    { "$ref": "#/components/schemas/ErrorResponse" },
+                    { "$ref": "#/components/schemas/SchemaErrorResponse" }
+                  ],
+                  "title": "Response 422 List Open Loads Loads Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/loads/{load_id}": {
+      "get": {
+        "tags": ["loads"],
+        "summary": "Get Load",
+        "operationId": "get_load_loads__load_id__get",
+        "security": [{ "HTTPBearer": [] }],
+        "parameters": [
+          {
+            "name": "load_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid", "title": "Load Id" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    { "$ref": "#/components/schemas/FullLoad" },
+                    { "$ref": "#/components/schemas/PublicLoad" }
+                  ],
+                  "title": "Response 200 Get Load Loads  Load Id  Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (no token, or a bad or expired one), INVALID_CREDENTIALS",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "404": {
+            "description": "LOAD_NOT_FOUND, CLAIM_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/shippers/{shipper_id}/loads": {
+      "get": {
+        "tags": ["loads"],
+        "summary": "List Shipper Loads",
+        "operationId": "list_shipper_loads_shippers__shipper_id__loads_get",
+        "security": [{ "HTTPBearer": [] }],
+        "parameters": [
+          {
+            "name": "shipper_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Shipper Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/FullLoad" },
+                  "title": "Response 200 List Shipper Loads Shippers  Shipper Id  Loads Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (no token, or a bad or expired one), INVALID_CREDENTIALS",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN (wrong role, or not your account), ONBOARDING_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/loads/{load_id}/claims": {
+      "post": {
+        "tags": ["claims"],
+        "summary": "Claim Load",
+        "description": "Send the same Idempotency-Key again (a retry) and you get the same claim back\nwith 200, instead of a second claim.",
+        "operationId": "claim_load_loads__load_id__claims_post",
+        "security": [{ "HTTPBearer": [] }],
+        "parameters": [
+          {
+            "name": "load_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid", "title": "Load Id" }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "description": "Any unique string, for example a UUID."
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ClaimResponse" }
+              }
+            }
+          },
+          "200": {
+            "description": "Same Idempotency-Key sent again: the first answer",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ClaimResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (no token, or a bad or expired one), INVALID_CREDENTIALS",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN (wrong role, or not your account), ONBOARDING_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "404": {
+            "description": "LOAD_NOT_FOUND, CLAIM_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "409": {
+            "description": "LOAD_ALREADY_CLAIMED, INVALID_STATE_TRANSITION, EMAIL_ALREADY_REGISTERED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR, IDEMPOTENCY_KEY_REUSED. A body that does not match the schema gets FastAPI's {\"detail\": [...]} list instead.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    { "$ref": "#/components/schemas/ErrorResponse" },
+                    { "$ref": "#/components/schemas/SchemaErrorResponse" }
+                  ],
+                  "title": "Response 422 Claim Load Loads  Load Id  Claims Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/loads/{load_id}/claim": {
+      "get": {
+        "tags": ["claims"],
+        "summary": "Get Claim",
+        "operationId": "get_claim_loads__load_id__claim_get",
+        "security": [{ "HTTPBearer": [] }],
+        "parameters": [
+          {
+            "name": "load_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid", "title": "Load Id" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ClaimResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (no token, or a bad or expired one), INVALID_CREDENTIALS",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "404": {
+            "description": "LOAD_NOT_FOUND, CLAIM_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/loads/{load_id}/claims/pickup": {
+      "post": {
+        "tags": ["claims"],
+        "summary": "Pick Up",
+        "operationId": "pick_up_loads__load_id__claims_pickup_post",
+        "security": [{ "HTTPBearer": [] }],
+        "parameters": [
+          {
+            "name": "load_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid", "title": "Load Id" }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "description": "Any unique string, for example a UUID."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/FullLoad" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (no token, or a bad or expired one), INVALID_CREDENTIALS",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN (wrong role, or not your account), ONBOARDING_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "404": {
+            "description": "LOAD_NOT_FOUND, CLAIM_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "409": {
+            "description": "LOAD_ALREADY_CLAIMED, INVALID_STATE_TRANSITION, EMAIL_ALREADY_REGISTERED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR, IDEMPOTENCY_KEY_REUSED. A body that does not match the schema gets FastAPI's {\"detail\": [...]} list instead.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    { "$ref": "#/components/schemas/ErrorResponse" },
+                    { "$ref": "#/components/schemas/SchemaErrorResponse" }
+                  ],
+                  "title": "Response 422 Pick Up Loads  Load Id  Claims Pickup Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/loads/{load_id}/claims/deliver": {
+      "post": {
+        "tags": ["claims"],
+        "summary": "Deliver",
+        "operationId": "deliver_loads__load_id__claims_deliver_post",
+        "security": [{ "HTTPBearer": [] }],
+        "parameters": [
+          {
+            "name": "load_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid", "title": "Load Id" }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "description": "Any unique string, for example a UUID."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/FullLoad" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (no token, or a bad or expired one), INVALID_CREDENTIALS",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN (wrong role, or not your account), ONBOARDING_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "404": {
+            "description": "LOAD_NOT_FOUND, CLAIM_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "409": {
+            "description": "LOAD_ALREADY_CLAIMED, INVALID_STATE_TRANSITION, EMAIL_ALREADY_REGISTERED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR, IDEMPOTENCY_KEY_REUSED. A body that does not match the schema gets FastAPI's {\"detail\": [...]} list instead.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    { "$ref": "#/components/schemas/ErrorResponse" },
+                    { "$ref": "#/components/schemas/SchemaErrorResponse" }
+                  ],
+                  "title": "Response 422 Deliver Loads  Load Id  Claims Deliver Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/loads/{load_id}/cancel": {
+      "post": {
+        "tags": ["claims"],
+        "summary": "Cancel",
+        "operationId": "cancel_loads__load_id__cancel_post",
+        "security": [{ "HTTPBearer": [] }],
+        "parameters": [
+          {
+            "name": "load_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid", "title": "Load Id" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/FullLoad" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (no token, or a bad or expired one), INVALID_CREDENTIALS",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN (wrong role, or not your account), ONBOARDING_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "404": {
+            "description": "LOAD_NOT_FOUND, CLAIM_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "409": {
+            "description": "LOAD_ALREADY_CLAIMED, INVALID_STATE_TRANSITION, EMAIL_ALREADY_REGISTERED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/carriers/{carrier_id}/claims": {
+      "get": {
+        "tags": ["claims"],
+        "summary": "List Carrier Claims",
+        "operationId": "list_carrier_claims_carriers__carrier_id__claims_get",
+        "security": [{ "HTTPBearer": [] }],
+        "parameters": [
+          {
+            "name": "carrier_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Carrier Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CarrierClaimResponse"
+                  },
+                  "title": "Response 200 List Carrier Claims Carriers  Carrier Id  Claims Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (no token, or a bad or expired one), INVALID_CREDENTIALS",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN (wrong role, or not your account), ONBOARDING_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/carriers/{carrier_id}/onboarding": {
+      "get": {
+        "tags": ["claims"],
+        "summary": "Start Onboarding",
+        "description": "Send the carrier to Stripe to set up payouts. Stripe sends them back to .../onboarding/done,\nor back here for a new link if the old one expired.",
+        "operationId": "start_onboarding_carriers__carrier_id__onboarding_get",
+        "security": [{ "HTTPBearer": [] }],
+        "parameters": [
+          {
+            "name": "carrier_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Carrier Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/OnboardingResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (no token, or a bad or expired one), INVALID_CREDENTIALS",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN (wrong role, or not your account), ONBOARDING_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/carriers/{carrier_id}/onboarding/done": {
+      "get": {
+        "tags": ["claims"],
+        "summary": "Finish Onboarding",
+        "operationId": "finish_onboarding_carriers__carrier_id__onboarding_done_get",
+        "security": [{ "HTTPBearer": [] }],
+        "parameters": [
+          {
+            "name": "carrier_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Carrier Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierAccountResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (no token, or a bad or expired one), INVALID_CREDENTIALS",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN (wrong role, or not your account), ONBOARDING_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CarrierAccountResponse": {
+        "properties": {
+          "id": { "type": "string", "title": "Id" },
+          "name": { "type": "string", "title": "Name" },
+          "onboarded": { "type": "boolean", "title": "Onboarded" },
+          "balance": {
+            "type": "string",
+            "title": "Balance",
+            "examples": ["525.00"]
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "examples": ["CAD"]
+          }
+        },
+        "type": "object",
+        "required": ["id", "name", "onboarded", "balance", "currency"],
+        "title": "CarrierAccountResponse"
+      },
+      "CarrierClaimResponse": {
+        "properties": {
+          "id": { "type": "string", "title": "Id" },
+          "loadId": { "type": "string", "title": "Loadid" },
+          "status": { "$ref": "#/components/schemas/ClaimStatus" },
+          "claimedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Claimedat"
+          },
+          "completedAt": {
+            "anyOf": [
+              { "type": "string", "format": "date-time" },
+              { "type": "null" }
+            ],
+            "title": "Completedat"
+          },
+          "carrierId": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "title": "Carrierid"
+          },
+          "totalPrice": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "title": "Totalprice",
+            "examples": ["600.00"]
+          },
+          "fee": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "title": "Fee",
+            "examples": ["75.00"]
+          },
+          "payout": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "title": "Payout",
+            "examples": ["525.00"]
+          },
+          "currency": {
+            "anyOf": [
+              { "$ref": "#/components/schemas/Currency" },
+              { "type": "null" }
+            ]
+          },
+          "loadTitle": { "type": "string", "title": "Loadtitle" },
+          "loadStatus": { "$ref": "#/components/schemas/LoadStatus" }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "loadId",
+          "status",
+          "claimedAt",
+          "loadTitle",
+          "loadStatus"
+        ],
+        "title": "CarrierClaimResponse"
+      },
+      "ClaimResponse": {
+        "properties": {
+          "id": { "type": "string", "title": "Id" },
+          "loadId": { "type": "string", "title": "Loadid" },
+          "status": { "$ref": "#/components/schemas/ClaimStatus" },
+          "claimedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Claimedat"
+          },
+          "completedAt": {
+            "anyOf": [
+              { "type": "string", "format": "date-time" },
+              { "type": "null" }
+            ],
+            "title": "Completedat"
+          },
+          "carrierId": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "title": "Carrierid"
+          },
+          "totalPrice": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "title": "Totalprice",
+            "examples": ["600.00"]
+          },
+          "fee": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "title": "Fee",
+            "examples": ["75.00"]
+          },
+          "payout": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "title": "Payout",
+            "examples": ["525.00"]
+          },
+          "currency": {
+            "anyOf": [
+              { "$ref": "#/components/schemas/Currency" },
+              { "type": "null" }
+            ]
+          }
+        },
+        "type": "object",
+        "required": ["id", "loadId", "status", "claimedAt"],
+        "title": "ClaimResponse",
+        "description": "The money fields are only sent to the carrier."
+      },
+      "ClaimStatus": {
+        "type": "string",
+        "enum": ["claimed", "completed", "canceled", "payment_failed"],
+        "title": "ClaimStatus"
+      },
+      "Currency": {
+        "type": "string",
+        "enum": ["CAD", "USD"],
+        "title": "Currency"
+      },
+      "EquipmentType": {
+        "type": "string",
+        "enum": ["dry_van", "reefer", "flatbed", "step_deck", "box_truck"],
+        "title": "EquipmentType"
+      },
+      "ErrorDetail": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "examples": ["LOAD_ALREADY_CLAIMED"]
+          },
+          "message": { "type": "string", "title": "Message" }
+        },
+        "type": "object",
+        "required": ["code", "message"],
+        "title": "ErrorDetail"
+      },
+      "ErrorResponse": {
+        "properties": {
+          "error": { "$ref": "#/components/schemas/ErrorDetail" }
+        },
+        "type": "object",
+        "required": ["error"],
+        "title": "ErrorResponse"
+      },
+      "FullLoad": {
+        "properties": {
+          "id": { "type": "string", "title": "Id" },
+          "title": { "type": "string", "title": "Title" },
+          "description": { "type": "string", "title": "Description" },
+          "weightKg": { "type": "number", "title": "Weightkg" },
+          "equipmentType": { "$ref": "#/components/schemas/EquipmentType" },
+          "palletCount": {
+            "anyOf": [{ "type": "integer" }, { "type": "null" }],
+            "title": "Palletcount"
+          },
+          "status": { "$ref": "#/components/schemas/LoadStatus" },
+          "totalPrice": {
+            "type": "string",
+            "title": "Totalprice",
+            "examples": ["600.00"]
+          },
+          "currency": { "$ref": "#/components/schemas/Currency" },
+          "pickupWindow": { "$ref": "#/components/schemas/TimeWindowOut" },
+          "deliveryWindow": { "$ref": "#/components/schemas/TimeWindowOut" },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          },
+          "pickup": { "$ref": "#/components/schemas/FullPlace" },
+          "delivery": { "$ref": "#/components/schemas/FullPlace" },
+          "shipperId": { "type": "string", "title": "Shipperid" },
+          "claimedByCarrierId": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "title": "Claimedbycarrierid"
+          },
+          "claimedByCarrierName": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "title": "Claimedbycarriername",
+            "description": "Only on GET /loads/{load_id}"
+          },
+          "instructions": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "title": "Instructions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "description",
+          "weightKg",
+          "equipmentType",
+          "status",
+          "totalPrice",
+          "currency",
+          "pickupWindow",
+          "deliveryWindow",
+          "createdAt",
+          "pickup",
+          "delivery",
+          "shipperId"
+        ],
+        "title": "FullLoad",
+        "description": "What the shipper who posted the load and the carrier who claimed it see."
+      },
+      "FullPlace": {
+        "properties": {
+          "city": { "type": "string", "title": "City" },
+          "region": { "type": "string", "title": "Region" },
+          "country": { "type": "string", "title": "Country" },
+          "address": { "type": "string", "title": "Address" },
+          "postalCode": { "type": "string", "title": "Postalcode" },
+          "contactName": { "type": "string", "title": "Contactname" },
+          "contactPhone": { "type": "string", "title": "Contactphone" }
+        },
+        "type": "object",
+        "required": [
+          "city",
+          "region",
+          "country",
+          "address",
+          "postalCode",
+          "contactName",
+          "contactPhone"
+        ],
+        "title": "FullPlace"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": { "$ref": "#/components/schemas/ValidationError" },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": { "type": "string", "title": "Status", "examples": ["ok"] }
+        },
+        "type": "object",
+        "required": ["status"],
+        "title": "HealthResponse"
+      },
+      "LoadStatus": {
+        "type": "string",
+        "enum": [
+          "open",
+          "on_hold",
+          "claimed",
+          "picked_up",
+          "delivered",
+          "canceled"
+        ],
+        "title": "LoadStatus"
+      },
+      "LocationIn": {
+        "properties": {
+          "address": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Address"
+          },
+          "city": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "City"
+          },
+          "region": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Region"
+          },
+          "postalCode": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Postalcode"
+          },
+          "country": {
+            "type": "string",
+            "maxLength": 2,
+            "minLength": 2,
+            "title": "Country"
+          },
+          "contactName": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Contactname"
+          },
+          "contactPhone": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 3,
+            "title": "Contactphone"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "address",
+          "city",
+          "region",
+          "postalCode",
+          "country",
+          "contactName",
+          "contactPhone"
+        ],
+        "title": "LocationIn"
+      },
+      "LoginRequest": {
+        "properties": {
+          "email": { "type": "string", "maxLength": 320, "title": "Email" },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["email", "password"],
+        "title": "LoginRequest"
+      },
+      "NewLoadRequest": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 5000,
+            "minLength": 1,
+            "title": "Description"
+          },
+          "weightKg": {
+            "type": "number",
+            "maximum": 100000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Weightkg"
+          },
+          "equipmentType": { "$ref": "#/components/schemas/EquipmentType" },
+          "palletCount": {
+            "anyOf": [
+              { "type": "integer", "maximum": 1000.0, "exclusiveMinimum": 0.0 },
+              { "type": "null" }
+            ],
+            "title": "Palletcount"
+          },
+          "instructions": {
+            "anyOf": [
+              { "type": "string", "maxLength": 5000 },
+              { "type": "null" }
+            ],
+            "title": "Instructions"
+          },
+          "pickup": { "$ref": "#/components/schemas/LocationIn" },
+          "delivery": { "$ref": "#/components/schemas/LocationIn" },
+          "pickupWindowStart": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Pickupwindowstart"
+          },
+          "pickupWindowEnd": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Pickupwindowend"
+          },
+          "deliveryWindowStart": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Deliverywindowstart"
+          },
+          "deliveryWindowEnd": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Deliverywindowend"
+          },
+          "totalPrice": {
+            "anyOf": [
+              { "type": "number", "exclusiveMinimum": 0.0 },
+              { "type": "string" }
+            ],
+            "title": "Totalprice"
+          },
+          "currency": { "$ref": "#/components/schemas/Currency" }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title",
+          "description",
+          "weightKg",
+          "equipmentType",
+          "pickup",
+          "delivery",
+          "pickupWindowStart",
+          "pickupWindowEnd",
+          "deliveryWindowStart",
+          "deliveryWindowEnd",
+          "totalPrice",
+          "currency"
+        ],
+        "title": "NewLoadRequest"
+      },
+      "OnboardingResponse": {
+        "properties": {
+          "onboardingUrl": { "type": "string", "title": "Onboardingurl" }
+        },
+        "type": "object",
+        "required": ["onboardingUrl"],
+        "title": "OnboardingResponse"
+      },
+      "PublicLoad": {
+        "properties": {
+          "id": { "type": "string", "title": "Id" },
+          "title": { "type": "string", "title": "Title" },
+          "description": { "type": "string", "title": "Description" },
+          "weightKg": { "type": "number", "title": "Weightkg" },
+          "equipmentType": { "$ref": "#/components/schemas/EquipmentType" },
+          "palletCount": {
+            "anyOf": [{ "type": "integer" }, { "type": "null" }],
+            "title": "Palletcount"
+          },
+          "status": { "$ref": "#/components/schemas/LoadStatus" },
+          "totalPrice": {
+            "type": "string",
+            "title": "Totalprice",
+            "examples": ["600.00"]
+          },
+          "currency": { "$ref": "#/components/schemas/Currency" },
+          "pickupWindow": { "$ref": "#/components/schemas/TimeWindowOut" },
+          "deliveryWindow": { "$ref": "#/components/schemas/TimeWindowOut" },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          },
+          "pickup": { "$ref": "#/components/schemas/PublicPlace" },
+          "delivery": { "$ref": "#/components/schemas/PublicPlace" }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "description",
+          "weightKg",
+          "equipmentType",
+          "status",
+          "totalPrice",
+          "currency",
+          "pickupWindow",
+          "deliveryWindow",
+          "createdAt",
+          "pickup",
+          "delivery"
+        ],
+        "title": "PublicLoad",
+        "description": "What any logged-in user sees for an open load: city level only."
+      },
+      "PublicPlace": {
+        "properties": {
+          "city": { "type": "string", "title": "City" },
+          "region": { "type": "string", "title": "Region" },
+          "country": { "type": "string", "title": "Country" }
+        },
+        "type": "object",
+        "required": ["city", "region", "country"],
+        "title": "PublicPlace"
+      },
+      "RegisterRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 320,
+            "minLength": 3,
+            "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 8,
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["name", "email", "password"],
+        "title": "RegisterRequest"
+      },
+      "RegisterResponse": {
+        "properties": {
+          "id": { "type": "string", "title": "Id" },
+          "role": { "$ref": "#/components/schemas/Role" }
+        },
+        "type": "object",
+        "required": ["id", "role"],
+        "title": "RegisterResponse"
+      },
+      "Role": {
+        "type": "string",
+        "enum": ["shipper", "carrier"],
+        "title": "Role"
+      },
+      "SchemaErrorResponse": {
+        "properties": {
+          "detail": {
+            "items": { "additionalProperties": true, "type": "object" },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": ["detail"],
+        "title": "SchemaErrorResponse",
+        "description": "FastAPI's answer when the body or URL does not match the schema."
+      },
+      "TimeWindowOut": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start"
+          },
+          "end": { "type": "string", "format": "date-time", "title": "End" },
+          "tz": {
+            "type": "string",
+            "title": "Tz",
+            "examples": ["America/Toronto"]
+          }
+        },
+        "type": "object",
+        "required": ["start", "end", "tz"],
+        "title": "TimeWindowOut"
+      },
+      "TokenResponse": {
+        "properties": {
+          "accessToken": { "type": "string", "title": "Accesstoken" },
+          "tokenType": {
+            "type": "string",
+            "title": "Tokentype",
+            "examples": ["bearer"]
+          }
+        },
+        "type": "object",
+        "required": ["accessToken", "tokenType"],
+        "title": "TokenResponse"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": { "anyOf": [{ "type": "string" }, { "type": "integer" }] },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": { "type": "string", "title": "Message" },
+          "type": { "type": "string", "title": "Error Type" },
+          "input": { "title": "Input" },
+          "ctx": { "type": "object", "title": "Context" }
+        },
+        "type": "object",
+        "required": ["loc", "msg", "type"],
+        "title": "ValidationError"
+      }
+    },
+    "securitySchemes": { "HTTPBearer": { "type": "http", "scheme": "bearer" } }
+  }
+}

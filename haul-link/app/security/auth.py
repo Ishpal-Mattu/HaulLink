@@ -1,6 +1,5 @@
 """Login tokens (JWTs): making them and checking them.
 
-Same idea as the course demo (auth.py, Listing 8.3):
 - HaulLink signs every token with its PRIVATE key (RS256 = RSA signature over SHA-256).
 - To check a token, it uses the PUBLIC key, pins the algorithm, and checks the
   issuer, the audience and the expiry time.

@@ -21,7 +21,7 @@ from app.repositories.postgresql_haul_link_repo import unit_of_work
 log = logging.getLogger("outbox_worker")
 
 MAX_ATTEMPTS = 5
-POLL_SECONDS = 1
+POLL_SECONDS = 5
 
 
 class OutboxWorker:
@@ -142,10 +142,10 @@ class OutboxWorker:
             if entry.entry_type == OutboxEntryType.HOLD_FUNDS:
                 self.hold_failed(entry, f"gave up after {attempts} attempts: {error}")
             else:
-                # TODO: money is still held on the gateway, must look at 'dead' entries.
                 with unit_of_work(self.session_factory) as repo:
                     repo.record_outbox_failure(entry.id, error, retry_at=None)
             return
+        
         retry_at = datetime.now(timezone.utc) + timedelta(seconds=2 ** attempts)
         with unit_of_work(self.session_factory) as repo:
             repo.record_outbox_failure(entry.id, error, retry_at)
